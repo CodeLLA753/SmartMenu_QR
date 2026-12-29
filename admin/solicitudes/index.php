@@ -3,15 +3,9 @@
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/../../config/database.php';
 
-/*
-|--------------------------------------------------------------------------
-| CONFIGURACIÓN
-|--------------------------------------------------------------------------
-*/
-
 $idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
 
-function escapar($valor) {
+function escapar($valor): string {
     return htmlspecialchars(
         (string) ($valor ?? ''),
         ENT_QUOTES,
@@ -19,11 +13,7 @@ function escapar($valor) {
     );
 }
 
-/*
-|--------------------------------------------------------------------------
-| TOKEN DE SEGURIDAD
-|--------------------------------------------------------------------------
-*/
+/* TOKEN CSRF */
 
 if (
     !isset($_SESSION['csrf_masivas']) ||
@@ -35,32 +25,46 @@ if (
 
 $csrfToken = $_SESSION['csrf_masivas'];
 
-/*
-|--------------------------------------------------------------------------
-| FILTROS
-|--------------------------------------------------------------------------
-*/
+/* FILTROS */
 
-$estadosPermitidos = [
-    'pendiente',
-    'atendida',
-    'cancelada'
-];
+$estados = ['pendiente', 'atendida', 'cancelada'];
 
 $filtro = $_GET['estado'] ?? '';
 
-if (
-    !is_string($filtro) ||
-    !in_array($filtro, $estadosPermitidos, true)
-) {
+if (!is_string($filtro) || !in_array($filtro, $estados, true)) {
     $filtro = '';
 }
 
-/*
-|--------------------------------------------------------------------------
-| CONSULTAR SOLICITUDES
-|--------------------------------------------------------------------------
-*/
+/* CONTADORES GENERALES */
+
+$stmt = $pdo->prepare("
+    SELECT
+        s.estado,
+        COUNT(*) AS cantidad
+    FROM solicitudes s
+    INNER JOIN cuentas c ON s.id_cuenta = c.id_cuenta
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    WHERE m.id_restaurante = ?
+    GROUP BY s.estado
+");
+
+$stmt->execute([$idRestaurante]);
+
+$conteos = [
+    'pendiente' => 0,
+    'atendida' => 0,
+    'cancelada' => 0
+];
+
+foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $fila) {
+    if (isset($conteos[$fila['estado']])) {
+        $conteos[$fila['estado']] = (int) $fila['cantidad'];
+    }
+}
+
+$totalGeneral = array_sum($conteos);
+
+/* CONSULTAR SOLICITUDES */
 
 $sql = "
     SELECT
@@ -70,33 +74,22 @@ $sql = "
         s.mensaje,
         s.fecha_solicitud,
         m.numero_mesa
-
     FROM solicitudes s
-
-    INNER JOIN cuentas c
-        ON s.id_cuenta = c.id_cuenta
-
-    INNER JOIN mesas m
-        ON c.id_mesa = m.id_mesa
-
+    INNER JOIN cuentas c ON s.id_cuenta = c.id_cuenta
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
     WHERE m.id_restaurante = ?
 ";
 
 $parametros = [$idRestaurante];
 
 if ($filtro !== '') {
-
     $sql .= " AND s.estado = ?";
-
     $parametros[] = $filtro;
 }
 
 $sql .= "
     ORDER BY
-        CASE
-            WHEN s.estado = 'pendiente' THEN 0
-            ELSE 1
-        END,
+        CASE WHEN s.estado = 'pendiente' THEN 0 ELSE 1 END,
         s.fecha_solicitud DESC,
         s.id_solicitud DESC
 ";
@@ -106,590 +99,647 @@ $stmt->execute($parametros);
 
 $solicitudes = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-/*
-|--------------------------------------------------------------------------
-| CONTADORES
-|--------------------------------------------------------------------------
-*/
-
-$totalPendientes = 0;
-$totalAtendidas = 0;
-$totalCanceladas = 0;
-
-foreach ($solicitudes as $solicitud) {
-
-    switch ($solicitud['estado']) {
-
-        case 'pendiente':
-            $totalPendientes++;
-            break;
-
-        case 'atendida':
-            $totalAtendidas++;
-            break;
-
-        case 'cancelada':
-            $totalCanceladas++;
-            break;
-    }
-}
-
-/*
-|--------------------------------------------------------------------------
-| MENSAJES
-|--------------------------------------------------------------------------
-*/
+/* MENSAJES */
 
 $mensaje = $_SESSION['mensaje_masivo'] ?? '';
-
 unset($_SESSION['mensaje_masivo']);
+
+/* ETIQUETAS */
+
+$etiquetas = [
+    'pendiente' => 'Pendiente',
+    'atendida' => 'Atendida',
+    'cancelada' => 'Cancelada'
+];
 
 ?>
 
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
-
 <meta charset="UTF-8">
-
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0"
->
-
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Solicitudes | SmartMenu QR</title>
 
-<link
-    rel="stylesheet"
-    href="/smartmenu_qr/assets/css/style.css"
->
+<link rel="stylesheet"
+      href="/smartmenu_qr/assets/css/admin.css?v=4">
 
 <style>
+.panel-solicitudes {
+    max-width: 1250px;
+    margin: auto;
+}
 
-.resumen-solicitudes {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
+.solicitudes-encabezado {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 15px;
     margin-bottom: 25px;
 }
 
-.resumen-item {
-    background: white;
-    border-radius: 12px;
-    padding: 20px;
-    text-align: center;
-    box-shadow: 0 2px 8px rgba(0,0,0,.05);
-}
-
-.resumen-item h3 {
-    font-size: 28px;
-    color: #2c3e50;
+.solicitudes-encabezado h1 {
     margin: 0;
 }
 
-.resumen-item p {
-    color: #666;
+.resumen-solicitudes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 15px;
+    margin: 20px 0 28px;
 }
 
-.filtros {
+.resumen-solicitudes .resumen-item {
+    background: #1e2024;
+    border: 1px solid #303238;
+    border-radius: 14px;
+    padding: 20px;
+    text-align: left;
+}
+
+.resumen-solicitudes .resumen-item strong {
+    display: block;
+    font-size: 30px;
+    color: #f5f3ef;
+}
+
+.resumen-solicitudes .resumen-item span {
+    color: #a1a1a6;
+    font-size: 13px;
+}
+
+.filtros-rapidos {
     display: flex;
-    gap: 12px;
     flex-wrap: wrap;
+    gap: 9px;
+    margin-bottom: 22px;
+}
+
+.filtro-enlace {
+    padding: 9px 15px;
+    border: 1px solid #303238;
+    border-radius: 30px;
+    color: #a1a1a6;
+    font-size: 13px;
+    text-decoration: none;
+}
+
+.filtro-enlace:hover,
+.filtro-enlace.activo {
+    background: #30291f;
+    border-color: #c59d65;
+    color: #c59d65;
+}
+
+.solicitud-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 15px;
     align-items: center;
-    margin: 20px 0;
+    background: #25272b;
+    border: 1px solid #303238;
+    border-radius: 13px;
+    padding: 18px;
+    margin-bottom: 12px;
 }
 
-.filtros select {
-    padding: 10px;
-    border: 1px solid #ddd;
-    border-radius: 8px;
+.solicitud-item:hover {
+    border-color: #5d4b35;
 }
 
-.herramientas {
+.solicitud-seleccion {
     display: flex;
+    align-items: center;
+}
+
+.solicitud-principal {
+    min-width: 0;
+}
+
+.solicitud-superior {
+    display: flex;
+    align-items: center;
     gap: 12px;
     flex-wrap: wrap;
-    margin: 20px 0;
+    margin-bottom: 8px;
 }
 
-.herramientas button {
-    padding: 12px 18px;
-    border: none;
-    border-radius: 8px;
-    color: white;
-    font-weight: 600;
+.solicitud-mesa {
+    font-size: 17px;
+    font-weight: 700;
+    color: #f5f3ef;
+}
+
+.solicitud-tipo {
+    font-size: 12px;
+    color: #c59d65;
+}
+
+.solicitud-mensaje {
+    color: #a1a1a6;
+    font-size: 13px;
+    margin: 8px 0;
+    overflow-wrap: anywhere;
+}
+
+.solicitud-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    color: #a1a1a6;
+}
+
+.solicitud-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+.solicitud-acciones button {
+    padding: 9px 13px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 700;
     cursor: pointer;
 }
 
 .btn-atender {
-    background: #198754;
+    background: #254735;
+    color: #a7e4bd;
+    border: 1px solid #38684e;
 }
 
 .btn-cancelar {
-    background: #dc3545;
+    background: #4a292d;
+    color: #f1aaaa;
+    border: 1px solid #704047;
 }
 
-.tabla-responsive {
-    overflow-x: auto;
-}
-
-.tabla-responsive table {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.tabla-responsive th,
-.tabla-responsive td {
-    padding: 12px;
-    vertical-align: middle;
-}
-
-.tabla-responsive input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
-}
-
-.estado-pendiente {
-    color: #a66b18;
-    font-weight: bold;
-}
-
-.estado-atendida {
-    color: #198754;
-    font-weight: bold;
-}
-
-.estado-cancelada {
-    color: #dc3545;
-    font-weight: bold;
-}
-
-.acciones-individuales {
+.barra-masiva {
     display: flex;
-    gap: 8px;
     flex-wrap: wrap;
-}
-
-.acciones-individuales button {
-    padding: 9px 12px;
-    border: none;
-    border-radius: 7px;
-    color: white;
-    cursor: pointer;
-}
-
-.accion-atender {
-    background: #198754;
-}
-
-.accion-cancelar {
-    background: #dc3545;
-}
-
-.mensaje {
-    padding: 15px;
-    background: #d1e7dd;
-    color: #0f5132;
-    border-radius: 8px;
+    align-items: center;
+    gap: 12px;
     margin-bottom: 20px;
 }
 
-.contador-seleccion {
-    color: #555;
-    margin: 15px 0;
+.barra-masiva select {
+    min-width: 170px;
 }
 
-@media(max-width:600px) {
+.seleccionar-todas {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 13px;
+}
 
+.seleccionar-todas input {
+    margin: 0;
+}
+
+.contador-seleccion {
+    margin: 0;
+    color: #a1a1a6;
+    font-size: 13px;
+}
+
+.estado {
+    display: inline-flex;
+    padding: 5px 11px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.estado-pendiente {
+    background: #39301e;
+    color: #e8bd67;
+}
+
+.estado-atendida {
+    background: #203328;
+    color: #78ba92;
+}
+
+.estado-cancelada {
+    background: #392326;
+    color: #d77d7d;
+}
+
+.mensaje-resultado {
+    background: #203328;
+    color: #a7e4bd;
+    border: 1px solid #38684e;
+    padding: 15px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+}
+
+@media (max-width: 750px) {
+    .resumen-solicitudes {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .resumen-solicitudes .resumen-item {
+        padding: 13px;
+    }
+
+    .resumen-solicitudes .resumen-item strong {
+        font-size: 23px;
+    }
+
+    .solicitud-item {
+        grid-template-columns: auto minmax(0, 1fr);
+        padding: 14px;
+    }
+
+    .solicitud-acciones {
+        grid-column: 2;
+        justify-content: flex-start;
+    }
+
+    .barra-masiva {
+        align-items: stretch;
+    }
+}
+
+@media (max-width: 380px) {
     .resumen-solicitudes {
         grid-template-columns: 1fr;
     }
-
-    .herramientas {
-        flex-direction: column;
-    }
-
-    .herramientas button {
-        width: 100%;
-    }
 }
-
 </style>
-
 </head>
 
 <body>
 
-<div class="container">
+<div class="container panel-solicitudes">
 
-<h1>🙋 Administración de Solicitudes</h1>
+    <a class="volver" href="../dashboard.php">
+        ← Volver al Dashboard
+    </a>
 
-<p>
-<a href="../dashboard.php">
-    ← Volver al Dashboard
-</a>
-</p>
+    <header class="solicitudes-encabezado">
+        <div>
+            <h1>Solicitudes</h1>
+            <p class="subtitulo-admin">
+                Gestiona las solicitudes de las mesas.
+            </p>
+        </div>
+    </header>
 
-<!-- RESUMEN -->
+    <!-- RESUMEN -->
 
-<div class="resumen-solicitudes">
+    <section class="resumen-solicitudes">
 
-    <div class="resumen-item">
+        <div class="resumen-item">
+            <strong><?= $conteos['pendiente']; ?></strong>
+            <span>Pendientes</span>
+        </div>
 
-        <h3><?= $totalPendientes; ?></h3>
-        <p>Pendientes</p>
+        <div class="resumen-item">
+            <strong><?= $conteos['atendida']; ?></strong>
+            <span>Atendidas</span>
+        </div>
 
-    </div>
+        <div class="resumen-item">
+            <strong><?= $conteos['cancelada']; ?></strong>
+            <span>Canceladas</span>
+        </div>
 
-    <div class="resumen-item">
+    </section>
 
-        <h3><?= $totalAtendidas; ?></h3>
-        <p>Atendidas</p>
+    <!-- PANEL -->
 
-    </div>
+    <section class="card">
 
-    <div class="resumen-item">
+        <h2>Solicitudes registradas</h2>
 
-        <h3><?= $totalCanceladas; ?></h3>
-        <p>Canceladas</p>
+        <?php if ($mensaje): ?>
+            <div class="mensaje-resultado" role="status">
+                <?= escapar($mensaje); ?>
+            </div>
+        <?php endif; ?>
 
-    </div>
+        <!-- FILTROS -->
 
-</div>
+        <nav class="filtros-rapidos" aria-label="Filtrar solicitudes">
 
-<div class="card">
+            <a class="filtro-enlace <?= $filtro === '' ? 'activo' : ''; ?>"
+               href="index.php">
+                Todas (<?= $totalGeneral; ?>)
+            </a>
 
-<h2>Solicitudes registradas</h2>
+            <?php foreach ($estados as $estado): ?>
 
-<?php if ($mensaje): ?>
+                <a
+                    class="filtro-enlace <?= $filtro === $estado ? 'activo' : ''; ?>"
+                    href="?estado=<?= urlencode($estado); ?>"
+                >
+                    <?= escapar($etiquetas[$estado]); ?>
+                    (<?= $conteos[$estado]; ?>)
+                </a>
 
-    <div class="mensaje" role="status">
-        <?= escapar($mensaje); ?>
-    </div>
+            <?php endforeach; ?>
 
-<?php endif; ?>
+        </nav>
 
-<!-- FILTRAR -->
+        <p class="subtitulo-admin">
+            <?= count($solicitudes); ?> solicitudes encontradas.
+        </p>
 
-<form method="GET" class="filtros">
+        <!-- ACCIONES MASIVAS -->
 
-    <label for="estado">
-        Filtrar por estado:
-    </label>
-
-    <select name="estado" id="estado">
-
-        <option value="">
-            Todas las solicitudes
-        </option>
-
-        <?php foreach ($estadosPermitidos as $estado): ?>
-
-            <option
-                value="<?= escapar($estado); ?>"
-                <?= $filtro === $estado ? 'selected' : ''; ?>
-            >
-                <?= ucfirst($estado); ?>
-            </option>
-
-        <?php endforeach; ?>
-
-    </select>
-
-    <button class="btn" type="submit">
-        Filtrar
-    </button>
-
-</form>
-
-<p>
-    <?= count($solicitudes); ?> solicitudes encontradas.
-</p>
-
-<!-- FORMULARIO MASIVO -->
-
-<form
-    method="POST"
-    action="../acciones_masivas.php"
-    id="formMasivo"
->
-
-<input
-    type="hidden"
-    name="modulo"
-    value="solicitudes"
->
-
-<input
-    type="hidden"
-    name="csrf_token"
-    value="<?= escapar($csrfToken); ?>"
->
-
-<div class="herramientas">
-
-    <button
-        type="submit"
-        name="accion"
-        value="atendida"
-        class="btn-atender"
-    >
-        ✅ Atender seleccionadas
-    </button>
-
-    <button
-        type="submit"
-        name="accion"
-        value="cancelada"
-        class="btn-cancelar"
-    >
-        ❌ Cancelar seleccionadas
-    </button>
-
-</div>
-
-<p
-    id="contadorSeleccion"
-    class="contador-seleccion"
-    aria-live="polite"
->
-    0 registros seleccionados
-</p>
-
-<!-- TABLA -->
-
-<div class="tabla-responsive">
-
-<table>
-
-<thead>
-
-<tr>
-
-    <th>
-        <input
-            type="checkbox"
-            id="seleccionarTodas"
-            aria-label="Seleccionar todas las solicitudes pendientes"
+        <form
+            method="POST"
+            action="../acciones_masivas.php"
+            id="formMasivo"
         >
-    </th>
 
-    <th>Mesa</th>
-    <th>Tipo</th>
-    <th>Mensaje</th>
-    <th>Estado</th>
-    <th>Fecha</th>
-    <th>Acciones</th>
+            <input type="hidden" name="modulo" value="solicitudes">
 
-</tr>
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= escapar($csrfToken); ?>"
+            >
 
-</thead>
+            <div class="barra-masiva">
 
-<tbody>
-
-<?php if (empty($solicitudes)): ?>
-
-    <tr>
-        <td colspan="7">
-            No hay solicitudes registradas.
-        </td>
-    </tr>
-
-<?php else: ?>
-
-    <?php foreach ($solicitudes as $solicitud): ?>
-
-        <tr>
-
-            <td>
-
-                <?php if ($solicitud['estado'] === 'pendiente'): ?>
-
+                <label class="seleccionar-todas">
                     <input
                         type="checkbox"
-                        name="ids[]"
-                        class="seleccionar-registro"
-                        value="<?= (int) $solicitud['id_solicitud']; ?>"
-                        aria-label="Seleccionar solicitud"
+                        id="seleccionarTodas"
                     >
+                    Seleccionar pendientes
+                </label>
 
-                <?php endif; ?>
+                <select
+                    name="accion"
+                    id="accionMasiva"
+                    aria-label="Acción masiva"
+                >
+                    <option value="atendida">Atender</option>
+                    <option value="cancelada">Cancelar</option>
+                </select>
 
-            </td>
+                <button
+                    class="btn"
+                    type="submit"
+                    id="aplicarMasiva"
+                >
+                    Aplicar
+                </button>
 
-            <td>
-                Mesa <?= escapar($solicitud['numero_mesa']); ?>
-            </td>
+                <span
+                    id="contadorSeleccion"
+                    class="contador-seleccion"
+                    aria-live="polite"
+                >
+                    0 registros seleccionados
+                </span>
 
-            <td>
+            </div>
 
-                <?= $solicitud['tipo'] === 'asistencia'
-                    ? '🙋 Asistencia'
-                    : '📄 Cuenta'; ?>
+            <!-- LISTADO -->
 
-            </td>
+            <?php if (empty($solicitudes)): ?>
 
-            <td>
-                <?= escapar($solicitud['mensaje']); ?>
-            </td>
+                <div class="estado-vacio">
+                    <div class="estado-vacio-icono">◎</div>
+                    <h3>Sin solicitudes</h3>
+                    <p>No hay registros para este filtro.</p>
+                </div>
 
-            <td>
+            <?php else: ?>
 
-                <?php if ($solicitud['estado'] === 'pendiente'): ?>
+                <div class="lista-solicitudes">
 
-                    <span class="estado-pendiente">
-                        🟡 Pendiente
-                    </span>
+                    <?php foreach ($solicitudes as $solicitud): ?>
 
-                <?php elseif ($solicitud['estado'] === 'atendida'): ?>
+                        <?php
+                        $idSolicitud = (int) $solicitud['id_solicitud'];
+                        $pendiente = $solicitud['estado'] === 'pendiente';
 
-                    <span class="estado-atendida">
-                        ✅ Atendida
-                    </span>
+                        $fecha = strtotime($solicitud['fecha_solicitud']);
+                        $hora = $fecha !== false
+                            ? date('H:i', $fecha)
+                            : $solicitud['fecha_solicitud'];
 
-                <?php else: ?>
+                        $tipoTexto = $solicitud['tipo'] === 'asistencia'
+                            ? 'Asistencia'
+                            : 'Solicitud de cuenta';
+                        ?>
 
-                    <span class="estado-cancelada">
-                        ❌ Cancelada
-                    </span>
+                        <article class="solicitud-item">
 
-                <?php endif; ?>
+                            <div class="solicitud-seleccion">
 
-            </td>
+                                <?php if ($pendiente): ?>
 
-            <td>
-                <?= escapar($solicitud['fecha_solicitud']); ?>
-            </td>
+                                    <input
+                                        type="checkbox"
+                                        name="ids[]"
+                                        value="<?= $idSolicitud; ?>"
+                                        class="seleccionar-registro"
+                                        aria-label="Seleccionar solicitud <?= $idSolicitud; ?>"
+                                    >
 
-            <td>
+                                <?php endif; ?>
 
-                <?php if ($solicitud['estado'] === 'pendiente'): ?>
+                            </div>
 
-                    <div class="acciones-individuales">
+                            <div class="solicitud-principal">
 
-                        <button
-                            type="submit"
-                            name="accion"
-                            value="atendida"
-                            class="accion-atender"
-                            onclick="return procesarIndividual(event, <?= (int) $solicitud['id_solicitud']; ?>, 'atendida');"
-                        >
-                            ✅ Atender
-                        </button>
+                                <div class="solicitud-superior">
 
-                        <button
-                            type="submit"
-                            name="accion"
-                            value="cancelada"
-                            class="accion-cancelar"
-                            onclick="return procesarIndividual(event, <?= (int) $solicitud['id_solicitud']; ?>, 'cancelada');"
-                        >
-                            ❌ Cancelar
-                        </button>
+                                    <span class="solicitud-mesa">
+                                        Mesa <?= escapar($solicitud['numero_mesa']); ?>
+                                    </span>
 
-                    </div>
+                                    <span class="solicitud-tipo">
+                                        <?= escapar($tipoTexto); ?>
+                                    </span>
 
-                <?php else: ?>
+                                </div>
 
-                    Sin acciones
+                                <?php if (!empty($solicitud['mensaje'])): ?>
 
-                <?php endif; ?>
+                                    <p class="solicitud-mensaje">
+                                        <?= escapar($solicitud['mensaje']); ?>
+                                    </p>
 
-            </td>
+                                <?php endif; ?>
 
-        </tr>
+                                <div class="solicitud-meta">
 
-    <?php endforeach; ?>
+                                    <span class="estado estado-<?= escapar($solicitud['estado']); ?>">
+                                        <?= escapar($etiquetas[$solicitud['estado']] ?? $solicitud['estado']); ?>
+                                    </span>
 
-<?php endif; ?>
+                                    <span>
+                                        <?= escapar($hora); ?>
+                                    </span>
 
-</tbody>
+                                </div>
 
-</table>
+                            </div>
+
+                            <div class="solicitud-acciones">
+
+                                <?php if ($pendiente): ?>
+
+                                    <button
+                                        type="button"
+                                        class="btn-atender"
+                                        data-id="<?= $idSolicitud; ?>"
+                                        data-accion="atendida"
+                                    >
+                                        Atender
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        class="btn-cancelar"
+                                        data-id="<?= $idSolicitud; ?>"
+                                        data-accion="cancelada"
+                                    >
+                                        Cancelar
+                                    </button>
+
+                                <?php endif; ?>
+
+                            </div>
+
+                        </article>
+
+                    <?php endforeach; ?>
+
+                </div>
+
+            <?php endif; ?>
+
+        </form>
+
+    </section>
 
 </div>
-
-</form>
-
-</div>
-
-</div>
-
-<script src="/smartmenu_qr/assets/js/seleccion_masiva.js"></script>
 
 <script>
-
-// Procesar una solicitud individual
-function procesarIndividual(event, id, accion) {
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    const mensaje = accion === 'atendida'
-        ? '¿Marcar esta solicitud como atendida?'
-        : '¿Cancelar esta solicitud?';
-
-    if (!confirm(mensaje)) {
-        return false;
-    }
+document.addEventListener('DOMContentLoaded', function () {
 
     const formulario = document.getElementById('formMasivo');
+    const seleccionarTodas = document.getElementById('seleccionarTodas');
+    const contador = document.getElementById('contadorSeleccion');
 
-    // Trabajar únicamente con el registro seleccionado
-    const casillas = formulario.querySelectorAll(
-        '.seleccionar-registro'
+    const casillas = Array.from(
+        formulario.querySelectorAll('.seleccionar-registro')
     );
 
-    casillas.forEach(function(casilla) {
-        casilla.checked = false;
-    });
+    function actualizarContador() {
+        const seleccionadas = casillas.filter(c => c.checked).length;
 
-    const casilla = Array.from(casillas).find(
-        elemento => Number(elemento.value) === id
-    );
+        contador.textContent =
+            seleccionadas + ' registros seleccionados';
 
-    if (!casilla) {
-        return false;
+        seleccionarTodas.checked =
+            casillas.length > 0 &&
+            seleccionadas === casillas.length;
+
+        seleccionarTodas.indeterminate =
+            seleccionadas > 0 &&
+            seleccionadas < casillas.length;
     }
 
-    casilla.checked = true;
+    seleccionarTodas.addEventListener('change', function () {
+        casillas.forEach(c => {
+            c.checked = seleccionarTodas.checked;
+        });
 
-    // Crear formulario temporal para enviar la acción
-    const temporal = document.createElement('form');
-
-    temporal.method = 'POST';
-    temporal.action = '../acciones_masivas.php';
-
-    const datos = {
-        modulo: 'solicitudes',
-        csrf_token: formulario.querySelector(
-            '[name="csrf_token"]'
-        ).value,
-        accion: accion,
-        'ids[]': id
-    };
-
-    Object.entries(datos).forEach(function([nombre, valor]) {
-
-        const input = document.createElement('input');
-
-        input.type = 'hidden';
-        input.name = nombre;
-        input.value = valor;
-
-        temporal.appendChild(input);
+        actualizarContador();
     });
 
-    document.body.appendChild(temporal);
-    temporal.submit();
+    casillas.forEach(c => {
+        c.addEventListener('change', actualizarContador);
+    });
 
-    return false;
-}
+    formulario.addEventListener('submit', function (evento) {
 
+        const seleccionadas = casillas.filter(c => c.checked).length;
+
+        if (seleccionadas === 0) {
+            evento.preventDefault();
+            alert('Selecciona al menos una solicitud pendiente.');
+            return;
+        }
+
+        const accion = document.getElementById('accionMasiva').value;
+
+        if (!confirm(
+            '¿Deseas ' +
+            (accion === 'atendida' ? 'atender' : 'cancelar') +
+            ' las ' + seleccionadas + ' solicitudes seleccionadas?'
+        )) {
+            evento.preventDefault();
+        }
+    });
+
+    // Acciones individuales con el mismo endpoint seguro
+    document.querySelectorAll('[data-id][data-accion]').forEach(boton => {
+
+        boton.addEventListener('click', function () {
+
+            const id = Number(boton.dataset.id);
+            const accion = boton.dataset.accion;
+
+            if (!Number.isSafeInteger(id) || id <= 0) {
+                return;
+            }
+
+            if (!confirm(
+                accion === 'atendida'
+                    ? '¿Marcar esta solicitud como atendida?'
+                    : '¿Cancelar esta solicitud?'
+            )) {
+                return;
+            }
+
+            const temporal = document.createElement('form');
+            temporal.method = 'POST';
+            temporal.action = '../acciones_masivas.php';
+
+            const campos = {
+                modulo: 'solicitudes',
+                csrf_token: formulario.querySelector(
+                    '[name="csrf_token"]'
+                ).value,
+                accion: accion,
+                'ids[]': String(id)
+            };
+
+            Object.entries(campos).forEach(([nombre, valor]) => {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = nombre;
+                input.value = valor;
+                temporal.appendChild(input);
+            });
+
+            document.body.appendChild(temporal);
+            temporal.submit();
+        });
+    });
+
+    actualizarContador();
+});
 </script>
 
 </body>
-
 </html>

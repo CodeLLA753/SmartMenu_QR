@@ -1,29 +1,16 @@
 <?php
-
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/../../config/database.php';
 
-/*
-|--------------------------------------------------------------------------
-| CONFIGURACIÓN
-|--------------------------------------------------------------------------
-*/
-
 $idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
 
-function escapar($valor) {
-    return htmlspecialchars(
-        (string) ($valor ?? ''),
-        ENT_QUOTES,
-        'UTF-8'
-    );
+function escapar($valor): string {
+    return htmlspecialchars((string) ($valor ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
-/*
-|--------------------------------------------------------------------------
-| TOKEN DE SEGURIDAD
-|--------------------------------------------------------------------------
-*/
+function dinero($valor): string {
+    return '$' . number_format((float) $valor, 2);
+}
 
 if (
     !isset($_SESSION['csrf_masivas']) ||
@@ -35,58 +22,68 @@ if (
 
 $csrfToken = $_SESSION['csrf_masivas'];
 
-/*
-|--------------------------------------------------------------------------
-| FILTRAR CUENTAS
-|--------------------------------------------------------------------------
-*/
-
-$estadosPermitidos = [
-    'abierta',
-    'pendiente_pago',
-    'cerrada'
+$estados = [
+    'abierta' => 'Abierta',
+    'pendiente_pago' => 'Pendiente de pago',
+    'cerrada' => 'Cerrada'
 ];
 
 $filtro = $_GET['estado'] ?? '';
 
-if (
-    !is_string($filtro) ||
-    !in_array($filtro, $estadosPermitidos, true)
-) {
+if (!is_string($filtro) || !array_key_exists($filtro, $estados)) {
     $filtro = '';
 }
 
-/*
-|--------------------------------------------------------------------------
-| CONSULTAR CUENTAS
-|--------------------------------------------------------------------------
-*/
+/* CONTADORES GENERALES */
+
+$stmt = $pdo->prepare("
+    SELECT c.estado, COUNT(*) AS cantidad
+    FROM cuentas c
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    WHERE m.id_restaurante = ?
+    GROUP BY c.estado
+");
+$stmt->execute([$idRestaurante]);
+
+$conteos = array_fill_keys(array_keys($estados), 0);
+
+foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $fila) {
+    if (isset($conteos[$fila['estado']])) {
+        $conteos[$fila['estado']] = (int) $fila['cantidad'];
+    }
+}
+
+$totalGeneral = array_sum($conteos);
+
+/* CONSULTAR CUENTAS CON PAGOS */
 
 $sql = "
     SELECT
         c.id_cuenta,
-        c.id_mesa,
-        c.modo_cuenta,
         c.estado,
+        c.modo_cuenta,
         c.total,
         c.fecha_apertura,
-        c.fecha_cierre,
-        m.numero_mesa
-
+        m.numero_mesa,
+        COALESCE(pg.pagado, 0) AS total_pagado
     FROM cuentas c
-
-    INNER JOIN mesas m
-        ON c.id_mesa = m.id_mesa
-
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    LEFT JOIN (
+        SELECT
+            a.id_cuenta,
+            SUM(a.monto_aplicado) AS pagado
+        FROM aplicaciones_pago a
+        INNER JOIN pagos p ON a.id_pago = p.id_pago
+        WHERE p.estado = 'completado'
+        GROUP BY a.id_cuenta
+    ) pg ON pg.id_cuenta = c.id_cuenta
     WHERE m.id_restaurante = ?
 ";
 
 $parametros = [$idRestaurante];
 
 if ($filtro !== '') {
-
     $sql .= " AND c.estado = ?";
-
     $parametros[] = $filtro;
 }
 
@@ -102,685 +99,467 @@ $sql .= "
 ";
 
 $stmt = $pdo->prepare($sql);
-
 $stmt->execute($parametros);
-
 $cuentas = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-/*
-|--------------------------------------------------------------------------
-| CONTADORES
-|--------------------------------------------------------------------------
-*/
+foreach ($cuentas as &$cuenta) {
+    $totalCentavos = (int) round((float) $cuenta['total'] * 100);
+    $pagadoCentavos = (int) round((float) $cuenta['total_pagado'] * 100);
+    $saldoCentavos = max(0, $totalCentavos - $pagadoCentavos);
 
-$totalAbiertas = 0;
-$totalPendientes = 0;
-$totalCerradas = 0;
-$totalDineroAbierto = 0;
-
-foreach ($cuentas as $cuenta) {
-
-    switch ($cuenta['estado']) {
-
-        case 'abierta':
-
-            $totalAbiertas++;
-
-            $totalDineroAbierto += (float) $cuenta['total'];
-
-            break;
-
-        case 'pendiente_pago':
-
-            $totalPendientes++;
-
-            break;
-
-        case 'cerrada':
-
-            $totalCerradas++;
-
-            break;
-    }
+    $cuenta['saldo'] = $saldoCentavos / 100;
+    $cuenta['puede_cerrar'] =
+        $cuenta['estado'] !== 'cerrada' && $saldoCentavos === 0;
 }
-
-/*
-|--------------------------------------------------------------------------
-| MENSAJES
-|--------------------------------------------------------------------------
-*/
+unset($cuenta);
 
 $mensaje = $_SESSION['mensaje_masivo'] ?? '';
-
 unset($_SESSION['mensaje_masivo']);
-
 ?>
-
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
-
 <meta charset="UTF-8">
-
-<meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0"
->
-
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cuentas | SmartMenu QR</title>
-
-<link
-    rel="stylesheet"
-    href="/smartmenu_qr/assets/css/style.css"
->
+<link rel="stylesheet" href="/smartmenu_qr/assets/css/admin.css?v=6">
 
 <style>
-
-/* RESUMEN */
-
-.resumen-cuentas {
+.cuentas-resumen {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 15px;
-    margin: 25px 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin: 22px 0;
 }
-
-.resumen-item {
-    background: white;
-    border-radius: 12px;
+.cuentas-resumen .resumen-item {
+    text-align: left;
     padding: 20px;
-    text-align: center;
-    box-shadow: 0 2px 8px rgba(0,0,0,.05);
 }
-
-.resumen-item h3 {
+.cuentas-resumen strong {
+    display: block;
+    font-size: 29px;
+    color: var(--texto);
+}
+.cuentas-resumen span {
+    color: var(--secundario);
+    font-size: 13px;
+}
+.filtros-rapidos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin: 18px 0 25px;
+}
+.filtro {
+    padding: 9px 14px;
+    border: 1px solid var(--borde);
+    border-radius: 30px;
+    color: var(--secundario);
+    font-size: 13px;
+}
+.filtro:hover,
+.filtro.activo {
+    color: var(--dorado);
+    border-color: var(--dorado);
+    background: #30291f;
+}
+.barra-masiva {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 20px 0;
+}
+.barra-masiva label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
-    font-size: 27px;
-    color: #2c3e50;
 }
-
-.resumen-item p {
-    margin-bottom: 0;
-    color: #666;
-    font-size: 14px;
+.lista-cuentas {
+    display: grid;
+    gap: 12px;
 }
-
-/* FILTROS */
-
-.filtros {
-    display: flex;
+.cuenta-item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin: 20px 0;
+    gap: 17px;
+    padding: 19px;
+    background: #25272b;
+    border: 1px solid var(--borde);
+    border-radius: 14px;
 }
-
-.filtros select {
-    padding: 11px;
-    border: 1px solid #ddd;
-    border-radius: 8px;
+.cuenta-item:hover {
+    border-color: #725a3d;
 }
-
-/* ACCIONES MASIVAS */
-
-.herramientas {
+.cuenta-superior {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    margin: 20px 0;
-}
-
-.herramientas button {
-    border: none;
-    padding: 12px 18px;
-    border-radius: 8px;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.btn-pendiente {
-    background: #d49a32;
-    color: #111;
-}
-
-.herramientas button:hover {
-    opacity: .85;
-}
-
-/* TABLA */
-
-.tabla-responsive {
-    overflow-x: auto;
-}
-
-.tabla-responsive table {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.tabla-responsive th,
-.tabla-responsive td {
-    padding: 13px;
-    vertical-align: middle;
-}
-
-.tabla-responsive input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
-}
-
-/* ESTADOS */
-
-.estado-abierta {
-    color: #198754;
-    font-weight: bold;
-}
-
-.estado-pendiente {
-    color: #b7791f;
-    font-weight: bold;
-}
-
-.estado-cerrada {
-    color: #6c757d;
-    font-weight: bold;
-}
-
-/* ACCIONES INDIVIDUALES */
-
-.acciones-individuales {
-    display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: 10px;
-    align-items: center;
+    margin-bottom: 10px;
 }
-
-.acciones-individuales .btn {
-    padding: 10px 14px;
-    font-size: 13px;
+.cuenta-mesa {
+    font-size: 18px;
+    font-weight: 700;
 }
-
-.boton-cerrar {
-    background: #198754;
-    border: none;
-    color: white;
-    padding: 10px 14px;
-    border-radius: 6px;
-    font-size: 13px;
-    cursor: pointer;
+.cuenta-meta {
+    color: var(--secundario);
+    font-size: 12px;
+    margin: 7px 0 13px;
 }
-
-.boton-cerrar:hover {
-    background: #157347;
+.cuenta-importes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 22px;
 }
-
-.cuenta-cerrada {
-    color: #198754;
-    font-weight: bold;
-    font-size: 13px;
+.importe {
+    display: grid;
+    gap: 4px;
 }
-
-/* MENSAJES */
-
-.mensaje {
-    background: #d1e7dd;
-    color: #0f5132;
-    padding: 15px;
-    border-radius: 8px;
-    margin: 20px 0;
+.importe span {
+    font-size: 12px;
+    color: var(--secundario);
 }
-
-.contador-seleccion {
-    color: #555;
-    font-size: 14px;
-    margin: 15px 0;
+.importe strong {
+    font-size: 16px;
 }
-
-/* CELULARES */
-
-@media(max-width: 900px) {
-
-    .resumen-cuentas {
-        grid-template-columns: repeat(2, 1fr);
+.importe.saldo strong {
+    color: var(--dorado);
+}
+.cuenta-acciones {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.cuenta-acciones .btn {
+    font-size: 12px;
+}
+.estado-cuenta {
+    display: inline-flex;
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+}
+.estado-cuenta.abierta {
+    background: #203328;
+    color: #78ba92;
+}
+.estado-cuenta.pendiente_pago {
+    background: #39301e;
+    color: #e8bd67;
+}
+.estado-cuenta.cerrada {
+    background: #28332d;
+    color: #a3d5b4;
+}
+@media (max-width: 800px) {
+    .cuenta-item {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+    .cuenta-acciones {
+        grid-column: 2;
+        justify-content: flex-start;
     }
 }
-
-@media(max-width: 600px) {
-
-    .resumen-cuentas {
+@media (max-width: 600px) {
+    .cuentas-resumen {
+        gap: 8px;
+    }
+    .cuentas-resumen .resumen-item {
+        padding: 12px;
+    }
+    .cuentas-resumen strong {
+        font-size: 23px;
+    }
+    .cuenta-importes {
+        gap: 14px;
+    }
+}
+@media (max-width: 380px) {
+    .cuentas-resumen {
         grid-template-columns: 1fr;
     }
-
-    .herramientas button {
-        width: 100%;
-    }
-
-    .acciones-individuales {
-        flex-direction: column;
-        align-items: stretch;
-    }
 }
-
 </style>
-
 </head>
 
 <body>
-
 <div class="container">
 
-<h1>💰 Administración de Cuentas</h1>
-
-<p>
-
-    <a href="../dashboard.php">
+    <a class="volver" href="../dashboard.php">
         ← Volver al Dashboard
     </a>
 
-</p>
-
-<!-- RESUMEN -->
-
-<div class="resumen-cuentas">
-
-    <div class="resumen-item">
-
-        <h3><?= $totalAbiertas; ?></h3>
-
-        <p>Cuentas abiertas</p>
-
-    </div>
-
-    <div class="resumen-item">
-
-        <h3><?= $totalPendientes; ?></h3>
-
-        <p>Pendientes de pago</p>
-
-    </div>
-
-    <div class="resumen-item">
-
-        <h3><?= $totalCerradas; ?></h3>
-
-        <p>Cuentas cerradas</p>
-
-    </div>
-
-    <div class="resumen-item">
-
-        <h3>
-            $<?= number_format($totalDineroAbierto, 2); ?>
-        </h3>
-
-        <p>Consumo en cuentas abiertas</p>
-
-    </div>
-
-</div>
-
-<!-- PANEL PRINCIPAL -->
-
-<div class="card">
-
-<h2>Cuentas registradas</h2>
-
-<?php if ($mensaje): ?>
-
-    <div class="mensaje" role="status">
-
-        <?= escapar($mensaje); ?>
-
-    </div>
-
-<?php endif; ?>
-
-<!-- FILTROS -->
-
-<form method="GET" class="filtros">
-
-    <label for="estado">
-        Estado:
-    </label>
-
-    <select name="estado" id="estado">
-
-        <option value="">
-            Todas las cuentas
-        </option>
-
-        <?php foreach ($estadosPermitidos as $estado): ?>
-
-            <option
-                value="<?= escapar($estado); ?>"
-                <?= $filtro === $estado ? 'selected' : ''; ?>
-            >
-
-                <?= ucfirst(
-                    str_replace('_', ' ', $estado)
-                ); ?>
-
-            </option>
-
-        <?php endforeach; ?>
-
-    </select>
-
-    <button
-        class="btn"
-        type="submit"
-    >
-        Filtrar
-    </button>
-
-</form>
-
-<p>
-
-    <strong>
-        <?= count($cuentas); ?>
-    </strong>
-
-    cuentas encontradas.
-
-</p>
-
-<!-- FORMULARIO DE ACCIONES MASIVAS -->
-
-<form
-    method="POST"
-    action="../acciones_masivas.php"
-    id="formMasivo"
->
-
-<input
-    type="hidden"
-    name="modulo"
-    value="cuentas"
->
-
-<input
-    type="hidden"
-    name="csrf_token"
-    value="<?= escapar($csrfToken); ?>"
->
-
-<div class="herramientas">
-
-    <button
-        type="submit"
-        name="accion"
-        value="pendiente_pago"
-        class="btn-pendiente"
-    >
-
-        Marcar seleccionadas como pendientes de pago
-
-    </button>
-
-</div>
-
-<p
-    id="contadorSeleccion"
-    class="contador-seleccion"
-    aria-live="polite"
->
-    0 registros seleccionados
-</p>
-
-<!-- TABLA -->
-
-<div class="tabla-responsive">
-
-<table>
-
-<thead>
-
-<tr>
-
-    <th>
-
-        <input
-            type="checkbox"
-            id="seleccionarTodas"
-            aria-label="Seleccionar todas las cuentas abiertas"
-        >
-
-    </th>
-
-    <th>Mesa</th>
-
-    <th>Modo</th>
-
-    <th>Estado</th>
-
-    <th>Total</th>
-
-    <th>Fecha de apertura</th>
-
-    <th>Acciones</th>
-
-</tr>
-
-</thead>
-
-<tbody>
-
-<?php if (empty($cuentas)): ?>
-
-    <tr>
-
-        <td colspan="7">
-
-            No hay cuentas registradas.
-
-        </td>
-
-    </tr>
-
-<?php else: ?>
-
-    <?php foreach ($cuentas as $cuenta): ?>
-
-        <tr>
-
-            <!-- SELECCIÓN -->
-
-            <td>
-
-                <?php if ($cuenta['estado'] === 'abierta'): ?>
-
-                    <input
-                        type="checkbox"
-                        name="ids[]"
-                        class="seleccionar-registro"
-                        value="<?= (int) $cuenta['id_cuenta']; ?>"
-                        aria-label="Seleccionar cuenta"
-                    >
-
-                <?php endif; ?>
-
-            </td>
-
-            <!-- MESA -->
-
-            <td>
-
-                Mesa <?= escapar($cuenta['numero_mesa']); ?>
-
-            </td>
-
-            <!-- MODO -->
-
-            <td>
-
-                <?= ucfirst(
-                    escapar($cuenta['modo_cuenta'])
-                ); ?>
-
-            </td>
-
-            <!-- ESTADO -->
-
-            <td>
-
-                <?php if ($cuenta['estado'] === 'abierta'): ?>
-
-                    <span class="estado-abierta">
-                        🟢 Abierta
-                    </span>
-
-                <?php elseif ($cuenta['estado'] === 'pendiente_pago'): ?>
-
-                    <span class="estado-pendiente">
-                        🟡 Pendiente de pago
-                    </span>
-
-                <?php else: ?>
-
-                    <span class="estado-cerrada">
-                        ✅ Cerrada
-                    </span>
-
-                <?php endif; ?>
-
-            </td>
-
-            <!-- TOTAL -->
-
-            <td>
-
-                <strong>
-
-                    $<?= number_format(
-                        (float) $cuenta['total'],
-                        2
-                    ); ?>
-
-                </strong>
-
-            </td>
-
-            <!-- FECHA -->
-
-            <td>
-
-                <?= escapar($cuenta['fecha_apertura']); ?>
-
-            </td>
-
-            <!-- ACCIONES -->
-
-            <td>
-
-                <div class="acciones-individuales">
-
-                    <!-- VER DETALLE -->
-
-                    <a
-                        class="btn"
-                        href="ver.php?id=<?= (int) $cuenta['id_cuenta']; ?>"
-                    >
-
-                        Ver detalle
-
-                    </a>
-
-                    <!-- CERRAR CUENTA -->
-
-                    <?php if ($cuenta['estado'] !== 'cerrada'): ?>
-
-                        <button
-                            type="button"
-                            class="boton-cerrar"
-                            onclick="cerrarCuenta(<?= (int) $cuenta['id_cuenta']; ?>)"
-                        >
-
-                            Cerrar cuenta
-
-                        </button>
-
-                    <?php else: ?>
-
-                        <span class="cuenta-cerrada">
-
-                            Cuenta cerrada
-
-                        </span>
-
-                    <?php endif; ?>
+    <header class="encabezado-admin">
+        <div>
+            <h1>Cuentas</h1>
+            <p class="subtitulo-admin">
+                Control de consumos, pagos y cierres.
+            </p>
+        </div>
+    </header>
+
+    <section class="cuentas-resumen">
+        <div class="resumen-item">
+            <strong><?= $conteos['abierta']; ?></strong>
+            <span>Abiertas</span>
+        </div>
+        <div class="resumen-item">
+            <strong><?= $conteos['pendiente_pago']; ?></strong>
+            <span>Pendientes de pago</span>
+        </div>
+        <div class="resumen-item">
+            <strong><?= $conteos['cerrada']; ?></strong>
+            <span>Cerradas</span>
+        </div>
+    </section>
+
+    <section class="card">
+
+        <h2>Cuentas registradas</h2>
+
+        <?php if ($mensaje): ?>
+            <div class="mensaje mensaje-exito" role="status">
+                <?= escapar($mensaje); ?>
+            </div>
+        <?php endif; ?>
+
+        <nav class="filtros-rapidos" aria-label="Filtrar cuentas">
+            <a class="filtro <?= $filtro === '' ? 'activo' : ''; ?>"
+               href="index.php">
+                Todas (<?= $totalGeneral; ?>)
+            </a>
+
+            <?php foreach ($estados as $estado => $etiqueta): ?>
+                <a class="filtro <?= $filtro === $estado ? 'activo' : ''; ?>"
+                   href="?estado=<?= urlencode($estado); ?>">
+                    <?= escapar($etiqueta); ?>
+                    (<?= $conteos[$estado]; ?>)
+                </a>
+            <?php endforeach; ?>
+        </nav>
+
+        <p class="subtitulo-admin">
+            <?= count($cuentas); ?> cuentas encontradas.
+        </p>
+
+        <form method="POST"
+              action="../acciones_masivas.php"
+              id="formMasivo">
+
+            <input type="hidden" name="modulo" value="cuentas">
+            <input type="hidden" name="csrf_token"
+                   value="<?= escapar($csrfToken); ?>">
+
+            <div class="barra-masiva">
+                <label>
+                    <input type="checkbox" id="seleccionarTodas">
+                    Seleccionar abiertas
+                </label>
+
+                <button class="btn" type="submit"
+                        name="accion" value="pendiente_pago">
+                    Marcar pendientes de pago
+                </button>
+
+                <span id="contadorSeleccion"
+                      class="contador-seleccion"
+                      aria-live="polite">
+                    0 registros seleccionados
+                </span>
+            </div>
+
+            <?php if (empty($cuentas)): ?>
+
+                <div class="estado-vacio">
+                    <h3>Sin cuentas</h3>
+                    <p>No hay registros para este filtro.</p>
+                </div>
+
+            <?php else: ?>
+
+                <div class="lista-cuentas">
+
+                <?php foreach ($cuentas as $cuenta): ?>
+
+                    <?php
+                    $idCuenta = (int) $cuenta['id_cuenta'];
+                    $abierta = $cuenta['estado'] === 'abierta';
+                    $fecha = strtotime($cuenta['fecha_apertura']);
+                    $fechaTexto = $fecha !== false
+                        ? date('d/m/Y H:i', $fecha)
+                        : $cuenta['fecha_apertura'];
+                    ?>
+
+                    <article class="cuenta-item">
+
+                        <div>
+                            <?php if ($abierta): ?>
+                                <input type="checkbox"
+                                       name="ids[]"
+                                       value="<?= $idCuenta; ?>"
+                                       class="seleccionar-registro"
+                                       aria-label="Seleccionar cuenta <?= $idCuenta; ?>">
+                            <?php endif; ?>
+                        </div>
+
+                        <div>
+                            <div class="cuenta-superior">
+                                <strong class="cuenta-mesa">
+                                    Mesa <?= escapar($cuenta['numero_mesa']); ?>
+                                </strong>
+
+                                <span class="estado-cuenta <?= escapar($cuenta['estado']); ?>">
+                                    <?= escapar($estados[$cuenta['estado']] ?? $cuenta['estado']); ?>
+                                </span>
+                            </div>
+
+                            <p class="cuenta-meta">
+                                Cuenta #<?= $idCuenta; ?>
+                                · <?= escapar($fechaTexto); ?>
+                            </p>
+
+                            <div class="cuenta-importes">
+                                <div class="importe">
+                                    <span>Consumo</span>
+                                    <strong><?= dinero($cuenta['total']); ?></strong>
+                                </div>
+
+                                <div class="importe">
+                                    <span>Pagado</span>
+                                    <strong><?= dinero($cuenta['total_pagado']); ?></strong>
+                                </div>
+
+                                <div class="importe saldo">
+                                    <span>Pendiente</span>
+                                    <strong><?= dinero($cuenta['saldo']); ?></strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="cuenta-acciones">
+                            <a class="btn btn-secundario"
+                               href="ver.php?id=<?= $idCuenta; ?>">
+                                Ver detalle
+                            </a>
+
+                            <?php if ($cuenta['puede_cerrar']): ?>
+                                <button type="button"
+                                        class="btn btn-verde"
+                                        data-cerrar="<?= $idCuenta; ?>">
+                                    Cerrar cuenta
+                                </button>
+                            <?php elseif ($cuenta['estado'] !== 'cerrada'): ?>
+                                <a class="btn"
+                                   href="ver.php?id=<?= $idCuenta; ?>">
+                                    Registrar pago
+                                </a>
+                            <?php endif; ?>
+                        </div>
+
+                    </article>
+
+                <?php endforeach; ?>
 
                 </div>
 
-            </td>
+            <?php endif; ?>
 
-        </tr>
-
-    <?php endforeach; ?>
-
-<?php endif; ?>
-
-</tbody>
-
-</table>
-
+        </form>
+    </section>
 </div>
 
+<form id="formCerrarCuenta"
+      method="POST"
+      action="cerrar.php"
+      hidden>
+
+    <input type="hidden" name="id_cuenta" id="idCuentaCerrar">
+    <input type="hidden" name="csrf_token"
+           value="<?= escapar($csrfToken); ?>">
 </form>
-
-</div>
-
-</div>
-
-<!-- FORMULARIO INDEPENDIENTE PARA CERRAR -->
-
-<form
-    id="formCerrarCuenta"
-    method="POST"
-    action="cerrar.php"
-    style="display:none;"
->
-
-    <input
-        type="hidden"
-        name="id_cuenta"
-        id="idCuentaCerrar"
-    >
-
-    <input
-        type="hidden"
-        name="csrf_token"
-        value="<?= escapar($csrfToken); ?>"
-    >
-
-</form>
-
-<!-- JAVASCRIPT -->
-
-<script src="/smartmenu_qr/assets/js/seleccion_masiva.js"></script>
 
 <script>
+document.addEventListener('DOMContentLoaded', function () {
 
-function cerrarCuenta(id) {
+    const formulario = document.getElementById('formMasivo');
+    const seleccionarTodas = document.getElementById('seleccionarTodas');
+    const contador = document.getElementById('contadorSeleccion');
 
-    const confirmado = confirm(
-        '¿Deseas cerrar esta cuenta? ' +
-        'Asegúrate de que el pago esté registrado antes de continuar.'
+    const casillas = Array.from(
+        formulario.querySelectorAll('.seleccionar-registro')
     );
 
-    if (!confirmado) {
-        return;
+    function actualizarContador() {
+        const seleccionadas = casillas.filter(c => c.checked).length;
+
+        contador.textContent =
+            seleccionadas + ' registros seleccionados';
+
+        seleccionarTodas.checked =
+            casillas.length > 0 &&
+            seleccionadas === casillas.length;
+
+        seleccionarTodas.indeterminate =
+            seleccionadas > 0 &&
+            seleccionadas < casillas.length;
     }
 
-    document.getElementById('idCuentaCerrar').value = id;
+    seleccionarTodas.addEventListener('change', function () {
+        casillas.forEach(c => {
+            c.checked = seleccionarTodas.checked;
+        });
 
-    document.getElementById('formCerrarCuenta').submit();
-}
+        actualizarContador();
+    });
 
+    casillas.forEach(c => {
+        c.addEventListener('change', actualizarContador);
+    });
+
+    formulario.addEventListener('submit', function (evento) {
+        const seleccionadas = casillas.filter(c => c.checked).length;
+
+        if (seleccionadas === 0) {
+            evento.preventDefault();
+            alert('Selecciona al menos una cuenta abierta.');
+            return;
+        }
+
+        if (!confirm(
+            '¿Marcar las ' + seleccionadas +
+            ' cuentas seleccionadas como pendientes de pago?'
+        )) {
+            evento.preventDefault();
+        }
+    });
+
+    document.querySelectorAll('[data-cerrar]').forEach(boton => {
+        boton.addEventListener('click', function () {
+            const id = Number(boton.dataset.cerrar);
+
+            if (!Number.isSafeInteger(id) || id <= 0) {
+                return;
+            }
+
+            if (!confirm(
+                '¿Cerrar esta cuenta? Comprueba que todos los pagos estén registrados.'
+            )) {
+                return;
+            }
+
+            document.getElementById('idCuentaCerrar').value = id;
+            document.getElementById('formCerrarCuenta').submit();
+        });
+    });
+
+    actualizarContador();
+});
 </script>
 
 </body>
-
 </html>

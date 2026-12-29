@@ -74,46 +74,86 @@ $urlMenu = 'http://192.168.0.113/smartmenu_qr/cliente/menu.php?token='
 <title>QR Mesa | SmartMenu QR</title>
 
 <link rel="stylesheet"
-      href="/smartmenu_qr/assets/css/style.css">
+      href="/smartmenu_qr/assets/css/admin.css?v=15">
 
 <style>
 
 .qr-container {
+    width: min(100%, 560px);
+    margin: 0 auto;
     text-align: center;
-    max-width: 600px;
-    margin: 30px auto;
+}
+
+.qr-encabezado {
+    margin-bottom: 18px;
+    text-align: left;
+}
+
+.qr-encabezado h1 {
+    margin: 0 0 7px;
+    font-size: clamp(23px, 4vw, 29px);
+    letter-spacing: -.4px;
+}
+
+.qr-encabezado p {
+    margin: 0;
+    color: var(--secundario);
+    font-size: 13px;
+}
+
+.qr-card {
+    padding: 22px;
+}
+
+.qr-restaurante {
+    margin: 0;
+    color: var(--secundario);
+    font-size: 14px;
+    font-weight: 600;
 }
 
 .qr-imagen {
-    width: 300px;
-    max-width: 100%;
+    display: block;
+    width: min(100%, 280px);
     height: auto;
-    margin: 20px auto;
+    margin: 17px auto;
+    padding: 10px;
+    background: #fff;
+    border-radius: 10px;
 }
 
 .qr-mesa {
-    font-size: 26px;
-    font-weight: bold;
-    color: #2c3e50;
+    margin: 8px 0;
+    color: var(--dorado);
+    font-size: 23px;
+    font-weight: 700;
+}
+
+.qr-descripcion {
+    margin: 0;
+    color: var(--secundario);
+    font-size: 13px;
 }
 
 .qr-url {
-    overflow-wrap: anywhere;
-    margin: 20px 0;
+    margin-top: 17px;
+    padding: 12px;
+    background: #25272b;
+    border: 1px solid var(--borde);
+    border-radius: 10px;
+    font-size: 13px;
+}
+
+.qr-url strong {
+    color: var(--texto);
 }
 
 .qr-botones {
     display: flex;
     justify-content: center;
-    gap: 12px;
     flex-wrap: wrap;
-    margin-top: 25px;
-}
-
-.qr-botones button {
-    border: none;
-    cursor: pointer;
-    font-size: 16px;
+    gap: 9px;
+    margin-top: 16px;
 }
 
 @media print {
@@ -123,18 +163,51 @@ $urlMenu = 'http://192.168.0.113/smartmenu_qr/cliente/menu.php?token='
     }
 
     body {
-        background: white;
+        background: #fff !important;
+        color: #111 !important;
+    }
+
+    .container {
+        width: 100%;
         padding: 0;
     }
 
-    .card {
+    .qr-card {
+        padding: 0;
+        background: #fff !important;
+        color: #111 !important;
+        border: 0;
         box-shadow: none;
     }
 
     .qr-container {
-        margin: 0 auto;
+        width: 100%;
     }
 
+    .qr-restaurante,
+    .qr-mesa,
+    .qr-descripcion {
+        color: #111 !important;
+    }
+
+    .qr-imagen {
+        margin: 12px auto;
+    }
+
+}
+
+@media (max-width: 520px) {
+    .qr-card {
+        padding: 17px;
+    }
+
+    .qr-botones {
+        flex-direction: column;
+    }
+
+    .qr-botones .btn {
+        width: 100%;
+    }
 }
 
 </style>
@@ -149,19 +222,18 @@ $urlMenu = 'http://192.168.0.113/smartmenu_qr/cliente/menu.php?token='
 
 <div class="no-imprimir">
 
-<h1>📱 Código QR</h1>
+<header class="qr-encabezado">
+    <h1>Código QR de mesa</h1>
+    <p>Descarga o imprime el código para compartir tu menú digital.</p>
+</header>
 
-<p>
-<a href="index.php">
-← Volver a Mesas
-</a>
-</p>
+<a class="volver" href="index.php">← Volver a Mesas</a>
 
 </div>
 
-<div class="card">
+<div class="card qr-card">
 
-<h2>
+<h2 class="qr-restaurante">
 <?= htmlspecialchars($mesa['restaurante'], ENT_QUOTES, 'UTF-8'); ?>
 </h2>
 
@@ -171,7 +243,9 @@ Mesa <?= htmlspecialchars($mesa['numero_mesa'], ENT_QUOTES, 'UTF-8'); ?>
 
 </p>
 
-<p>Escanea el código QR para consultar nuestro menú digital.</p>
+<p class="qr-descripcion">
+    Escanea este código para consultar el menú digital.
+</p>
 
 <img
     class="qr-imagen"
@@ -179,13 +253,9 @@ Mesa <?= htmlspecialchars($mesa['numero_mesa'], ENT_QUOTES, 'UTF-8'); ?>
     alt="Código QR de la mesa"
 >
 
-<p>Escanea con la cámara de tu celular.</p>
-
 <div class="qr-url no-imprimir">
 
-<strong>Enlace del menú:</strong>
-
-<br><br>
+<strong>Enlace del menú</strong>
 
 <a
     href="<?= htmlspecialchars($urlMenu, ENT_QUOTES, 'UTF-8'); ?>"

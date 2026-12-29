@@ -65,178 +65,233 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nuevo producto | SmartMenu QR</title>
+    <link rel="stylesheet" href="/smartmenu_qr/assets/css/admin.css?v=15">
 
-<meta charset="UTF-8">
+    <style>
+        .formulario-producto {
+            width: min(100%, 780px);
+            margin: 0 auto;
+        }
 
-<meta name="viewport"
-      content="width=device-width, initial-scale=1.0">
+        .formulario-encabezado {
+            margin-bottom: 20px;
+        }
 
-<title>Nuevo Producto</title>
+        .formulario-encabezado h1 {
+            margin: 0 0 5px;
+            font-size: clamp(23px, 4vw, 29px);
+            letter-spacing: -.4px;
+        }
 
-<link rel="stylesheet"
-      href="/smartmenu_qr/assets/css/style.css">
+        .formulario-encabezado p {
+            margin: 0;
+            color: var(--secundario);
+            font-size: 13px;
+        }
 
+        .producto-card {
+            padding: 22px;
+        }
+
+        .producto-formulario {
+            display: grid;
+            gap: 18px;
+        }
+
+        .producto-campo {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .producto-campo label,
+        .producto-check label {
+            margin: 0;
+            font-size: 13px;
+        }
+
+        .producto-campo input,
+        .producto-campo select,
+        .producto-campo textarea {
+            width: 100%;
+        }
+
+        .producto-campo textarea {
+            min-height: 78px;
+        }
+
+        .producto-inventario {
+            padding-top: 16px;
+            border-top: 1px solid var(--borde);
+        }
+
+        .producto-inventario h2 {
+            margin: 0 0 12px;
+            color: var(--texto);
+            font-size: 15px;
+        }
+
+        .producto-check {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-height: 42px;
+            padding: 9px 13px;
+            background: #25272b;
+            border: 1px solid var(--borde);
+            border-radius: 9px;
+        }
+
+        .producto-check input {
+            flex: 0 0 auto;
+            margin: 0;
+        }
+
+        .producto-acciones {
+            display: flex;
+            justify-content: flex-end;
+            gap: 9px;
+            padding-top: 16px;
+            border-top: 1px solid var(--borde);
+        }
+
+        @media (max-width: 600px) {
+            .producto-card {
+                padding: 17px;
+            }
+
+            .producto-acciones {
+                flex-direction: column-reverse;
+            }
+
+            .producto-acciones .btn {
+                width: 100%;
+            }
+        }
+    </style>
 </head>
 
 <body>
+    <div class="container">
+        <div class="formulario-producto">
 
-<div class="container">
+            <a class="volver" href="index.php">← Volver a productos</a>
 
-    <h1>➕ Nuevo Producto</h1>
+            <header class="formulario-encabezado">
+                <h1>Nuevo producto</h1>
+                <p>Agrega un producto y define su precio e inventario.</p>
+            </header>
 
-    <p>
-        <a href="index.php">
-            ← Volver
-        </a>
-    </p>
+            <section class="card producto-card">
+                <form method="POST" class="producto-formulario">
 
-    <div class="card">
+                    <div class="form-grid">
+                        <div class="producto-campo">
+                            <label for="nombre">Nombre</label>
+                            <input
+                                type="text"
+                                id="nombre"
+                                name="nombre"
+                                required
+                            >
+                        </div>
 
-        <form method="POST">
+                        <div class="producto-campo">
+                            <label for="id_categoria">Categoría</label>
+                            <select
+                                name="id_categoria"
+                                id="id_categoria"
+                                required
+                            >
+                                <?php foreach ($categorias as $categoria): ?>
+                                    <option value="<?= $categoria['id_categoria']; ?>">
+                                        <?= htmlspecialchars($categoria['nombre']); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
 
-            <p>
+                        <div class="producto-campo">
+                            <label for="precio">Precio</label>
+                            <input
+                                type="number"
+                                id="precio"
+                                step="0.01"
+                                min="0"
+                                name="precio"
+                                required
+                            >
+                        </div>
 
-                Nombre
+                        <div class="producto-campo">
+                            <label for="descripcion">Descripción</label>
+                            <textarea
+                                id="descripcion"
+                                name="descripcion"
+                                rows="3"
+                            ></textarea>
+                        </div>
+                    </div>
 
-                <br>
+                    <section class="producto-inventario" aria-labelledby="inventario-titulo">
+                        <h2 id="inventario-titulo">Inventario y disponibilidad</h2>
 
-                <input
-                    type="text"
-                    name="nombre"
-                    required>
+                        <div class="form-grid">
+                            <div class="producto-check">
+                                <input
+                                    type="checkbox"
+                                    id="controlar_stock"
+                                    name="controlar_stock"
+                                >
+                                <label for="controlar_stock">Controlar stock</label>
+                            </div>
 
-            </p>
+                            <div class="producto-campo">
+                                <label for="stock_actual">Stock actual</label>
+                                <input
+                                    type="number"
+                                    id="stock_actual"
+                                    name="stock_actual"
+                                    value="0"
+                                >
+                            </div>
 
-            <p>
+                            <div class="producto-campo">
+                                <label for="stock_minimo">Stock mínimo</label>
+                                <input
+                                    type="number"
+                                    id="stock_minimo"
+                                    name="stock_minimo"
+                                    value="3"
+                                >
+                            </div>
 
-                Categoría
+                            <div class="producto-campo">
+                                <label for="estado_manual">Disponibilidad</label>
+                                <select name="estado_manual" id="estado_manual">
+                                    <option value="disponible">Disponible</option>
+                                    <option value="agotado">Agotado</option>
+                                </select>
+                            </div>
+                        </div>
+                    </section>
 
-                <br>
+                    <div class="producto-acciones">
+                        <a class="btn btn-secundario" href="index.php">Cancelar</a>
+                        <button class="btn" type="submit">Guardar producto</button>
+                    </div>
 
-                <select
-                    name="id_categoria"
-                    required>
+                </form>
+            </section>
 
-                    <?php foreach($categorias as $categoria): ?>
-
-                        <option
-                            value="<?= $categoria['id_categoria']; ?>">
-
-                            <?= htmlspecialchars($categoria['nombre']); ?>
-
-                        </option>
-
-                    <?php endforeach; ?>
-
-                </select>
-
-            </p>
-
-            <p>
-
-                Descripción
-
-                <br>
-
-                <textarea
-                    name="descripcion"
-                    rows="4"></textarea>
-
-            </p>
-
-            <p>
-
-                Precio
-
-                <br>
-
-                <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    name="precio"
-                    required>
-
-            </p>
-
-            <hr>
-
-            <h3>Inventario</h3>
-
-            <p>
-
-                <label>
-
-                    <input
-                        type="checkbox"
-                        name="controlar_stock">
-
-                    Controlar stock
-
-                </label>
-
-            </p>
-
-            <p>
-
-                Stock actual
-
-                <br>
-
-                <input
-                    type="number"
-                    name="stock_actual"
-                    value="0">
-
-            </p>
-
-            <p>
-
-                Stock mínimo
-
-                <br>
-
-                <input
-                    type="number"
-                    name="stock_minimo"
-                    value="3">
-
-            </p>
-
-            <p>
-
-                Disponibilidad
-
-                <br>
-
-                <select name="estado_manual">
-
-                    <option value="disponible">
-                        Disponible
-                    </option>
-
-                    <option value="agotado">
-                        Agotado
-                    </option>
-
-                </select>
-
-            </p>
-
-            <button
-                class="btn"
-                type="submit">
-
-                💾 Guardar Producto
-
-            </button>
-
-        </form>
-
+        </div>
     </div>
-
-</div>
-
 </body>
+
 </html>

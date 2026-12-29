@@ -3,11 +3,8 @@
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/../../config/database.php';
 
-/* =====================================================
-   FUNCIONES
-===================================================== */
-
-function escapar($valor) {
+function escapar($valor): string
+{
     return htmlspecialchars(
         (string) ($valor ?? ''),
         ENT_QUOTES,
@@ -15,13 +12,25 @@ function escapar($valor) {
     );
 }
 
-function dinero($valor) {
+function dinero($valor): string
+{
     return '$' . number_format((float) $valor, 2);
 }
 
-/* =====================================================
-   CONFIGURACIÓN
-===================================================== */
+function fechaCorta($fecha): string
+{
+    if (empty($fecha)) {
+        return 'Sin fecha';
+    }
+
+    $timestamp = strtotime((string) $fecha);
+
+    return $timestamp !== false
+        ? date('d/m/Y H:i', $timestamp)
+        : (string) $fecha;
+}
+
+/* CONFIGURACIÓN */
 
 $idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
 
@@ -36,9 +45,7 @@ if (!$idCuenta || $idCuenta <= 0) {
     exit;
 }
 
-/* =====================================================
-   TOKEN CSRF
-===================================================== */
+/* TOKEN CSRF */
 
 if (
     !isset($_SESSION['csrf_masivas']) ||
@@ -50,9 +57,7 @@ if (
 
 $csrfToken = $_SESSION['csrf_masivas'];
 
-/* =====================================================
-   CONSULTAR CUENTA
-===================================================== */
+/* CONSULTAR CUENTA */
 
 $stmt = $pdo->prepare("
     SELECT
@@ -71,25 +76,20 @@ $stmt = $pdo->prepare("
     INNER JOIN restaurantes r
         ON m.id_restaurante = r.id_restaurante
     WHERE c.id_cuenta = ?
-    AND m.id_restaurante = ?
+      AND m.id_restaurante = ?
     LIMIT 1
 ");
 
-$stmt->execute([
-    $idCuenta,
-    $idRestaurante
-]);
+$stmt->execute([$idCuenta, $idRestaurante]);
 
 $cuenta = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$cuenta) {
     http_response_code(404);
-    die('Cuenta no encontrada.');
+    exit('Cuenta no encontrada.');
 }
 
-/* =====================================================
-   CONSULTAR PEDIDOS
-===================================================== */
+/* CONSULTAR PEDIDOS */
 
 $stmt = $pdo->prepare("
     SELECT
@@ -107,32 +107,42 @@ $stmt->execute([$idCuenta]);
 
 $pedidos = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-/* =====================================================
-   CONSULTAR PRODUCTOS CONSUMIDOS
-===================================================== */
+/* CONSULTAR PRODUCTOS DE LOS PEDIDOS */
 
 $stmt = $pdo->prepare("
     SELECT
         d.id_detalle,
+        d.id_pedido,
         d.nombre_producto,
         d.cantidad,
         d.precio_unitario,
-        d.estado,
-        p.codigo_pedido
+        d.estado
     FROM detalle_pedido d
     INNER JOIN pedidos p
         ON d.id_pedido = p.id_pedido
     WHERE p.id_cuenta = ?
-    ORDER BY d.id_detalle DESC
+    ORDER BY d.id_detalle ASC
 ");
 
 $stmt->execute([$idCuenta]);
 
 $detalles = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-/* =====================================================
-   CONSULTAR HISTORIAL DE PAGOS
-===================================================== */
+/* AGRUPAR PRODUCTOS POR PEDIDO */
+
+$productosPorPedido = [];
+
+foreach ($detalles as $detalle) {
+    $idPedidoDetalle = (int) $detalle['id_pedido'];
+
+    if (!isset($productosPorPedido[$idPedidoDetalle])) {
+        $productosPorPedido[$idPedidoDetalle] = [];
+    }
+
+    $productosPorPedido[$idPedidoDetalle][] = $detalle;
+}
+
+/* CONSULTAR PAGOS */
 
 $stmt = $pdo->prepare("
     SELECT
@@ -140,26 +150,20 @@ $stmt = $pdo->prepare("
         p.metodo,
         p.estado,
         p.fecha_pago,
-        p.monto AS monto_pago,
         a.monto_aplicado
     FROM aplicaciones_pago a
     INNER JOIN pagos p
         ON a.id_pago = p.id_pago
     WHERE a.id_cuenta = ?
-    AND p.id_cuenta = ?
+      AND p.id_cuenta = ?
     ORDER BY p.fecha_pago DESC, p.id_pago DESC
 ");
 
-$stmt->execute([
-    $idCuenta,
-    $idCuenta
-]);
+$stmt->execute([$idCuenta, $idCuenta]);
 
 $pagos = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-/* =====================================================
-   CALCULAR SALDOS
-===================================================== */
+/* CALCULAR SALDO */
 
 $totalPagadoCentavos = 0;
 
@@ -175,22 +179,19 @@ $totalCuentaCentavos = (int) round(
     (float) $cuenta['total'] * 100
 );
 
-$saldoPendienteCentavos = max(
+$saldoCentavos = max(
     0,
     $totalCuentaCentavos - $totalPagadoCentavos
 );
 
 $totalPagado = $totalPagadoCentavos / 100;
-$saldoPendiente = $saldoPendienteCentavos / 100;
+$saldoPendiente = $saldoCentavos / 100;
 
 $cuentaCerrada = $cuenta['estado'] === 'cerrada';
 
-$puedeCerrar = !$cuentaCerrada &&
-    $saldoPendienteCentavos === 0;
+$puedeCerrar = !$cuentaCerrada && $saldoCentavos === 0;
 
-/* =====================================================
-   ESTADOS
-===================================================== */
+/* ETIQUETAS */
 
 $etiquetasEstado = [
     'abierta' => 'Abierta',
@@ -198,226 +199,488 @@ $etiquetasEstado = [
     'cerrada' => 'Cerrada'
 ];
 
-$estadoTexto = $etiquetasEstado[$cuenta['estado']]
+$etiquetasPedido = [
+    'pendiente' => 'Pendiente',
+    'preparando' => 'Preparando',
+    'listo' => 'Listo',
+    'entregado' => 'Entregado',
+    'cancelado' => 'Cancelado'
+];
+
+$estadoCuenta = $etiquetasEstado[$cuenta['estado']]
     ?? $cuenta['estado'];
 
-/* =====================================================
-   MENSAJES
-===================================================== */
+/* MENSAJES */
 
 $mensaje = $_SESSION['mensaje_masivo'] ?? '';
 
 unset($_SESSION['mensaje_masivo']);
 
 ?>
-
 <!DOCTYPE html>
 <html lang="es">
 
 <head>
 
 <meta charset="UTF-8">
-
-<meta name="viewport"
-      content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <title>Detalle de Cuenta | SmartMenu QR</title>
 
-<link rel="stylesheet"
-      href="/smartmenu_qr/assets/css/style.css">
+<link
+    rel="stylesheet"
+    href="/smartmenu_qr/assets/css/admin.css?v=13"
+>
 
 <style>
 
-/* CONTENEDOR */
+.detalle-contenedor {
+    max-width: 1050px;
+}
 
-.cuenta-encabezado {
+/* ENCABEZADO */
+
+.detalle-encabezado {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+.detalle-encabezado h1 {
+    margin: 0;
+    font-size: clamp(25px, 4vw, 34px);
+}
+
+.detalle-subtitulo {
+    color: var(--secundario);
+    margin: 8px 0 0;
+    font-size: 13px;
+}
+
+.detalle-estado {
+    display: inline-flex;
+    padding: 8px 15px;
+    border-radius: 25px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.detalle-estado.abierta {
+    background: #203328;
+    color: #78ba92;
+}
+
+.detalle-estado.pendiente_pago {
+    background: #39301e;
+    color: #e8bd67;
+}
+
+.detalle-estado.cerrada {
+    background: #28332d;
+    color: #a3d5b4;
+}
+
+/* INFORMACIÓN GENERAL */
+
+.detalle-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 25px;
+    color: var(--secundario);
+    font-size: 13px;
     margin-bottom: 25px;
 }
 
-.cuenta-encabezado h1 {
-    margin-bottom: 10px;
+.detalle-meta strong {
+    color: var(--texto);
 }
 
-.cuenta-subtitulo {
-    color: #6c757d;
-}
+/* RESUMEN FINANCIERO */
 
-/* RESUMEN */
-
-.resumen-cuenta {
+.detalle-resumen {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-    margin: 25px 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 15px;
+    margin-bottom: 25px;
 }
 
-.resumen-item {
-    background: white;
-    border: 1px solid #e5e7eb;
-    border-radius: 14px;
-    padding: 24px;
-    text-align: center;
-}
-
-.resumen-item span {
-    display: block;
-    color: #6c757d;
-    font-size: 14px;
-    margin-bottom: 12px;
-}
-
-.resumen-item strong {
-    font-size: 28px;
-    color: #2c3e50;
-}
-
-.resumen-item.pagado strong {
-    color: #198754;
-}
-
-.resumen-item.pendiente strong {
-    color: #dc3545;
-}
-
-/* INFORMACIÓN */
-
-.info-cuenta {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 20px;
-}
-
-.info-cuenta p {
-    margin: 10px 0;
-}
-
-/* ESTADOS */
-
-.estado-cuenta {
-    display: inline-block;
-    padding: 8px 15px;
-    border-radius: 25px;
-    font-size: 13px;
-    font-weight: bold;
-}
-
-.estado-abierta {
-    background: #d1e7dd;
-    color: #0f5132;
-}
-
-.estado-pendiente_pago {
-    background: #fff3cd;
-    color: #856404;
-}
-
-.estado-cerrada {
-    background: #e2e3e5;
-    color: #41464b;
-}
-
-/* TABLAS */
-
-.tabla-responsive {
-    overflow-x: auto;
-}
-
-.tabla-responsive table {
-    width: 100%;
-    border-collapse: collapse;
-}
-
-.tabla-responsive th,
-.tabla-responsive td {
-    padding: 13px;
+.detalle-resumen .resumen-item {
+    padding: 22px;
     text-align: left;
-    vertical-align: middle;
+    min-width: 0;
 }
 
-/* FORMULARIO */
+.detalle-resumen span {
+    display: block;
+    color: var(--secundario);
+    font-size: 13px;
+    margin-bottom: 9px;
+}
 
-.formulario-pago {
+.detalle-resumen strong {
+    display: block;
+    font-size: clamp(21px, 3vw, 29px);
+    color: var(--texto);
+    overflow-wrap: anywhere;
+}
+
+.detalle-resumen .pagado strong {
+    color: var(--verde);
+}
+
+.detalle-resumen .pendiente {
+    border-color: var(--dorado);
+}
+
+.detalle-resumen .pendiente strong {
+    color: var(--dorado);
+}
+
+/* TÍTULOS */
+
+.detalle-seccion-titulo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+
+.detalle-seccion-titulo h2 {
+    margin: 0;
+    font-size: 20px;
+}
+
+.detalle-contador {
+    background: #30291f;
+    color: var(--dorado);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+}
+
+/* PEDIDOS AGRUPADOS */
+
+.lista-pedidos {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 20px;
-    margin-top: 20px;
+    gap: 12px;
 }
 
-.campo {
+.pedido-item {
+    background: #25272b;
+    border: 1px solid var(--borde);
+    border-radius: 13px;
+    overflow: hidden;
+}
+
+.pedido-item summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 17px 19px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.pedido-item summary::-webkit-details-marker {
+    display: none;
+}
+
+.pedido-item summary:hover {
+    background: #2c2f34;
+}
+
+.pedido-item summary:focus-visible {
+    outline: 2px solid var(--dorado);
+    outline-offset: -3px;
+}
+
+.pedido-item[open] summary {
+    border-bottom: 1px solid var(--borde);
+}
+
+.pedido-info {
+    min-width: 0;
+}
+
+.pedido-nombre {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--texto);
+}
+
+.pedido-meta {
+    color: var(--secundario);
+    font-size: 12px;
+    margin-top: 6px;
+}
+
+.pedido-resumen-derecha {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    flex-wrap: wrap;
+}
+
+.pedido-importe {
+    color: var(--dorado);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.pedido-estado {
+    display: inline-flex;
+    padding: 5px 10px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.pedido-estado.pendiente {
+    background: #39301e;
+    color: #e8bd67;
+}
+
+.pedido-estado.preparando {
+    background: #3b291d;
+    color: #e9a16c;
+}
+
+.pedido-estado.listo,
+.pedido-estado.entregado {
+    background: #203328;
+    color: #78ba92;
+}
+
+.pedido-estado.cancelado {
+    background: #392326;
+    color: #d77d7d;
+}
+
+.pedido-contenido {
+    padding: 17px 19px;
+}
+
+.pedido-producto {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--borde);
+}
+
+.pedido-producto:last-of-type {
+    border-bottom: none;
+}
+
+.producto-nombre {
+    font-size: 14px;
+    color: var(--texto);
+}
+
+.producto-cantidad {
+    color: var(--secundario);
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.producto-precio {
+    color: var(--texto);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.pedido-acciones {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 15px;
+}
+
+/* HISTORIAL DE PAGOS */
+
+.historial-desplegable {
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 14px;
+    margin-bottom: 22px;
+    overflow: hidden;
+}
+
+.historial-desplegable summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 20px 24px;
+    cursor: pointer;
+    font-weight: 700;
+    list-style: none;
+}
+
+.historial-desplegable summary::-webkit-details-marker {
+    display: none;
+}
+
+.historial-desplegable summary::after {
+    content: '+';
+    color: var(--dorado);
+    font-size: 22px;
+    font-weight: 400;
+}
+
+.historial-desplegable[open] summary::after {
+    content: '−';
+}
+
+.historial-desplegable[open] summary {
+    border-bottom: 1px solid var(--borde);
+}
+
+.historial-contenido {
+    padding: 20px 24px;
+}
+
+.pagos-lista {
+    display: grid;
+    gap: 10px;
+}
+
+.pago-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 15px;
+    background: #25272b;
+    border: 1px solid var(--borde);
+    border-radius: 11px;
+}
+
+.pago-metodo {
+    color: var(--texto);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.pago-meta {
+    color: var(--secundario);
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.pago-importe {
+    color: var(--verde);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+/* REGISTRAR PAGO */
+
+.registrar-pago {
+    border-color: #725a3d;
+}
+
+.pago-descripcion {
+    color: var(--secundario);
+    font-size: 13px;
+}
+
+.pago-formulario {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 22px;
+}
+
+.pago-formulario .campo {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    min-width: 0;
 }
 
-.campo label {
-    font-weight: 600;
+.pago-formulario input,
+.pago-formulario select {
+    width: 100%;
 }
 
-.campo input,
-.campo select {
-    padding: 13px;
-    border: 1px solid #d1d5db;
-    border-radius: 9px;
-    font-size: 15px;
-}
-
-.formulario-acciones {
+.acciones-pago {
     grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
 }
 
-/* BOTONES */
-
-.boton-pago,
-.boton-cerrar {
-    background: #198754;
-    color: white;
-    border: none;
-    border-radius: 8px;
-    padding: 13px 22px;
-    cursor: pointer;
-    font-weight: 600;
+.acciones-pago .btn {
+    min-height: 46px;
 }
 
-.boton-pago:hover,
-.boton-cerrar:hover {
-    background: #157347;
+/* CIERRE */
+
+.cierre-aviso {
+    padding: 15px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+    font-size: 13px;
 }
 
-/* MENSAJES */
-
-.mensaje,
-.aviso-exito {
-    padding: 16px;
-    background: #d1e7dd;
-    color: #0f5132;
-    border-radius: 9px;
-    margin: 20px 0;
+.cierre-aviso.exito {
+    background: #203328;
+    border: 1px solid #38684e;
+    color: #a7e4bd;
 }
 
-.aviso {
-    padding: 16px;
-    background: #fff3cd;
-    color: #856404;
-    border-radius: 9px;
-    margin: 20px 0;
+.cierre-aviso.pendiente {
+    background: #39301e;
+    border: 1px solid #65502c;
+    color: #e8bd67;
 }
 
-/* CELULARES */
+/* RESPONSIVE */
 
-@media(max-width: 800px) {
+@media (max-width: 750px) {
+    .detalle-resumen {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
 
-    .resumen-cuenta {
+    .detalle-resumen .resumen-item {
+        padding: 18px;
+    }
+
+    .pago-formulario {
         grid-template-columns: 1fr;
     }
 
-    .info-cuenta {
-        grid-template-columns: 1fr;
+    .pedido-item summary {
+        align-items: flex-start;
+        flex-direction: column;
     }
 
-    .formulario-pago {
-        grid-template-columns: 1fr;
+    .pedido-resumen-derecha {
+        width: 100%;
+        justify-content: space-between;
+    }
+}
+
+@media (max-width: 450px) {
+    .pedido-item summary,
+    .pedido-contenido {
+        padding: 15px;
     }
 
+    .pago-item {
+        align-items: flex-start;
+    }
+
+    .acciones-pago .btn {
+        width: 100%;
+    }
 }
 
 </style>
@@ -426,515 +689,440 @@ unset($_SESSION['mensaje_masivo']);
 
 <body>
 
-<div class="container">
+<div class="container detalle-contenedor">
 
-<!-- ENCABEZADO -->
+    <a class="volver" href="index.php">
+        ← Volver a Cuentas
+    </a>
 
-<div class="cuenta-encabezado">
+    <!-- ENCABEZADO -->
 
-    <h1>💰 Detalle de Cuenta</h1>
-
-    <p class="cuenta-subtitulo">
-        <?= escapar($cuenta['restaurante']); ?>
-    </p>
-
-    <p>
-        <a href="index.php">
-            ← Volver a Cuentas
-        </a>
-    </p>
-
-</div>
-
-<!-- MENSAJE -->
-
-<?php if ($mensaje): ?>
-
-    <div class="mensaje" role="status">
-        <?= escapar($mensaje); ?>
-    </div>
-
-<?php endif; ?>
-
-<!-- INFORMACIÓN GENERAL -->
-
-<div class="card">
-
-    <h2>
-        🪑 Mesa <?= escapar($cuenta['numero_mesa']); ?>
-    </h2>
-
-    <div class="info-cuenta">
+    <header class="detalle-encabezado">
 
         <div>
+            <h1>
+                Mesa <?= escapar($cuenta['numero_mesa']); ?>
+            </h1>
 
-            <p>
-                <strong>Número de cuenta:</strong>
-                #<?= (int) $cuenta['id_cuenta']; ?>
+            <p class="detalle-subtitulo">
+                Cuenta #<?= (int) $cuenta['id_cuenta']; ?>
+                · <?= escapar($cuenta['restaurante']); ?>
             </p>
-
-            <p>
-                <strong>Modo:</strong>
-                <?= ucfirst(escapar($cuenta['modo_cuenta'])); ?>
-            </p>
-
         </div>
 
-        <div>
+        <span class="detalle-estado <?= escapar($cuenta['estado']); ?>">
+            <?= escapar($estadoCuenta); ?>
+        </span>
 
-            <p>
-                <strong>Estado:</strong>
+    </header>
 
-                <span class="estado-cuenta estado-<?= escapar($cuenta['estado']); ?>">
-                    <?= escapar($estadoTexto); ?>
-                </span>
-            </p>
+    <!-- INFORMACIÓN GENERAL -->
 
-            <p>
-                <strong>Apertura:</strong>
-                <?= escapar($cuenta['fecha_apertura']); ?>
-            </p>
+    <div class="detalle-meta">
 
-            <?php if ($cuenta['fecha_cierre']): ?>
+        <span>
+            <strong>Apertura:</strong>
+            <?= escapar(fechaCorta($cuenta['fecha_apertura'])); ?>
+        </span>
 
-                <p>
-                    <strong>Cierre:</strong>
-                    <?= escapar($cuenta['fecha_cierre']); ?>
-                </p>
+        <span>
+            <strong>Modo:</strong>
+            <?= escapar(ucfirst($cuenta['modo_cuenta'])); ?>
+        </span>
 
-            <?php endif; ?>
+        <?php if (!empty($cuenta['fecha_cierre'])): ?>
+            <span>
+                <strong>Cierre:</strong>
+                <?= escapar(fechaCorta($cuenta['fecha_cierre'])); ?>
+            </span>
+        <?php endif; ?>
 
+    </div>
+
+    <!-- RESUMEN FINANCIERO -->
+
+    <section class="detalle-resumen">
+
+        <div class="resumen-item">
+            <span>Consumo total</span>
+            <strong><?= dinero($cuenta['total']); ?></strong>
         </div>
 
-    </div>
+        <div class="resumen-item pagado">
+            <span>Total pagado</span>
+            <strong><?= dinero($totalPagado); ?></strong>
+        </div>
 
-</div>
+        <div class="resumen-item pendiente">
+            <span>Saldo pendiente</span>
+            <strong><?= dinero($saldoPendiente); ?></strong>
+        </div>
 
-<!-- RESUMEN FINANCIERO -->
+    </section>
 
-<div class="resumen-cuenta">
+    <!-- MENSAJES -->
 
-    <div class="resumen-item">
+    <?php if ($mensaje): ?>
+        <div class="mensaje mensaje-exito" role="status">
+            <?= escapar($mensaje); ?>
+        </div>
+    <?php endif; ?>
 
-        <span>Total consumido</span>
+    <!-- PEDIDOS AGRUPADOS -->
 
-        <strong>
-            <?= dinero($cuenta['total']); ?>
-        </strong>
+    <section class="card">
 
-    </div>
+        <div class="detalle-seccion-titulo">
+            <h2>Pedidos de la cuenta</h2>
 
-    <div class="resumen-item pagado">
+            <span class="detalle-contador">
+                <?= count($pedidos); ?> pedidos
+            </span>
+        </div>
 
-        <span>Total pagado</span>
+        <?php if (empty($pedidos)): ?>
 
-        <strong>
-            <?= dinero($totalPagado); ?>
-        </strong>
+            <div class="estado-vacio">
+                <h3>Sin pedidos</h3>
+                <p>Esta cuenta todavía no tiene pedidos.</p>
+            </div>
 
-    </div>
+        <?php else: ?>
 
-    <div class="resumen-item pendiente">
-
-        <span>Saldo pendiente</span>
-
-        <strong>
-            <?= dinero($saldoPendiente); ?>
-        </strong>
-
-    </div>
-
-</div>
-
-<!-- PEDIDOS -->
-
-<div class="card">
-
-    <h2>📋 Pedidos de la cuenta</h2>
-
-    <div class="tabla-responsive">
-
-        <table>
-
-            <thead>
-                <tr>
-                    <th>Código</th>
-                    <th>Estado</th>
-                    <th>Total</th>
-                    <th>Fecha</th>
-                    <th>Acciones</th>
-                </tr>
-            </thead>
-
-            <tbody>
-
-            <?php if (empty($pedidos)): ?>
-
-                <tr>
-                    <td colspan="5">
-                        No hay pedidos registrados.
-                    </td>
-                </tr>
-
-            <?php else: ?>
+            <div class="lista-pedidos">
 
                 <?php foreach ($pedidos as $pedido): ?>
 
-                    <tr>
+                    <?php
+                    $idPedido = (int) $pedido['id_pedido'];
+                    $productosPedido = $productosPorPedido[$idPedido] ?? [];
+                    $estadoPedido = $pedido['estado'];
+                    ?>
 
-                        <td>
-                            <?= escapar($pedido['codigo_pedido']); ?>
-                        </td>
+                    <details class="pedido-item">
 
-                        <td>
-                            <?= ucfirst(escapar($pedido['estado'])); ?>
-                        </td>
+                        <summary>
 
-                        <td>
-                            <?= dinero($pedido['total']); ?>
-                        </td>
+                            <div class="pedido-info">
 
-                        <td>
-                            <?= escapar($pedido['fecha_pedido']); ?>
-                        </td>
+                                <div class="pedido-nombre">
+                                    Pedido #<?= $idPedido; ?>
+                                </div>
 
-                        <td>
+                                <div class="pedido-meta">
+                                    <?= escapar(fechaCorta($pedido['fecha_pedido'])); ?>
+                                    · <?= count($productosPedido); ?> productos
+                                </div>
 
-                            <a
-                                class="btn"
-                                href="../pedidos/ver.php?id=<?= (int) $pedido['id_pedido']; ?>"
-                            >
-                                Ver pedido
-                            </a>
+                            </div>
 
-                        </td>
+                            <div class="pedido-resumen-derecha">
 
-                    </tr>
+                                <span class="pedido-estado <?= escapar($estadoPedido); ?>">
+                                    <?= escapar(
+                                        $etiquetasPedido[$estadoPedido]
+                                        ?? $estadoPedido
+                                    ); ?>
+                                </span>
 
-                <?php endforeach; ?>
+                                <strong class="pedido-importe">
+                                    <?= dinero($pedido['total']); ?>
+                                </strong>
 
-            <?php endif; ?>
+                            </div>
 
-            </tbody>
+                        </summary>
 
-        </table>
+                        <div class="pedido-contenido">
 
-    </div>
+                            <?php if (empty($productosPedido)): ?>
 
-</div>
+                                <p class="detalle-vacio">
+                                    No hay productos registrados.
+                                </p>
 
-<!-- PRODUCTOS CONSUMIDOS -->
+                            <?php else: ?>
 
-<div class="card">
+                                <?php foreach ($productosPedido as $producto): ?>
 
-    <h2>☕ Productos consumidos</h2>
+                                    <div class="pedido-producto">
 
-    <div class="tabla-responsive">
+                                        <div>
+                                            <div class="producto-nombre">
+                                                <?= escapar($producto['nombre_producto']); ?>
+                                            </div>
 
-        <table>
+                                            <div class="producto-cantidad">
+                                                Cantidad:
+                                                <?= (int) $producto['cantidad']; ?>
+                                                · <?= escapar($producto['estado']); ?>
+                                            </div>
+                                        </div>
 
-            <thead>
-                <tr>
-                    <th>Pedido</th>
-                    <th>Producto</th>
-                    <th>Cantidad</th>
-                    <th>Precio</th>
-                    <th>Subtotal</th>
-                    <th>Estado</th>
-                </tr>
-            </thead>
+                                        <span class="producto-precio">
+                                            <?= dinero(
+                                                $producto['cantidad'] *
+                                                $producto['precio_unitario']
+                                            ); ?>
+                                        </span>
 
-            <tbody>
+                                    </div>
 
-            <?php if (empty($detalles)): ?>
+                                <?php endforeach; ?>
 
-                <tr>
-                    <td colspan="6">
-                        No hay productos registrados.
-                    </td>
-                </tr>
+                            <?php endif; ?>
 
-            <?php else: ?>
+                            <div class="pedido-acciones">
 
-                <?php foreach ($detalles as $detalle): ?>
+                                <a
+                                    class="btn btn-secundario btn-pequeno"
+                                    href="../pedidos/ver.php?id=<?= $idPedido; ?>"
+                                >
+                                    Ver pedido completo
+                                </a>
 
-                    <tr>
+                            </div>
 
-                        <td>
-                            <?= escapar($detalle['codigo_pedido']); ?>
-                        </td>
+                        </div>
 
-                        <td>
-                            <?= escapar($detalle['nombre_producto']); ?>
-                        </td>
-
-                        <td>
-                            <?= (int) $detalle['cantidad']; ?>
-                        </td>
-
-                        <td>
-                            <?= dinero($detalle['precio_unitario']); ?>
-                        </td>
-
-                        <td>
-                            <?= dinero(
-                                $detalle['cantidad'] *
-                                $detalle['precio_unitario']
-                            ); ?>
-                        </td>
-
-                        <td>
-                            <?= ucfirst(escapar($detalle['estado'])); ?>
-                        </td>
-
-                    </tr>
+                    </details>
 
                 <?php endforeach; ?>
 
-            <?php endif; ?>
+            </div>
 
-            </tbody>
+        <?php endif; ?>
 
-        </table>
+    </section>
 
-    </div>
+    <!-- REGISTRAR PAGO -->
 
-</div>
+    <?php if (!$cuentaCerrada && $saldoCentavos > 0): ?>
 
-<!-- HISTORIAL DE PAGOS -->
+        <section class="card registrar-pago">
 
-<div class="card">
+            <div class="detalle-seccion-titulo">
+                <h2>Registrar pago</h2>
 
-    <h2>💳 Historial de pagos</h2>
+                <span class="detalle-contador">
+                    Pendiente: <?= dinero($saldoPendiente); ?>
+                </span>
+            </div>
 
-    <div class="tabla-responsive">
+            <p class="pago-descripcion">
+                Registra únicamente pagos que ya hayas recibido.
+            </p>
 
-        <table>
-
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Método</th>
-                    <th>Monto aplicado</th>
-                    <th>Estado</th>
-                    <th>Fecha</th>
-                </tr>
-            </thead>
-
-            <tbody>
-
-            <?php if (empty($pagos)): ?>
-
-                <tr>
-                    <td colspan="5">
-                        No hay pagos registrados.
-                    </td>
-                </tr>
-
-            <?php else: ?>
-
-                <?php foreach ($pagos as $pago): ?>
-
-                    <tr>
-
-                        <td>
-                            #<?= (int) $pago['id_pago']; ?>
-                        </td>
-
-                        <td>
-                            <?= ucfirst(escapar($pago['metodo'])); ?>
-                        </td>
-
-                        <td>
-                            <?= dinero($pago['monto_aplicado']); ?>
-                        </td>
-
-                        <td>
-                            <?= ucfirst(escapar($pago['estado'])); ?>
-                        </td>
-
-                        <td>
-                            <?= escapar($pago['fecha_pago']); ?>
-                        </td>
-
-                    </tr>
-
-                <?php endforeach; ?>
-
-            <?php endif; ?>
-
-            </tbody>
-
-        </table>
-
-    </div>
-
-</div>
-
-<!-- REGISTRAR PAGO -->
-
-<?php if (!$cuentaCerrada && $saldoPendienteCentavos > 0): ?>
-
-<div class="card">
-
-    <h2>💵 Registrar pago</h2>
-
-    <p>
-        Saldo pendiente:
-        <strong><?= dinero($saldoPendiente); ?></strong>
-    </p>
-
-    <form
-        method="POST"
-        action="registrar_pago.php"
-        class="formulario-pago"
-    >
-
-        <input
-            type="hidden"
-            name="id_cuenta"
-            value="<?= (int) $idCuenta; ?>"
-        >
-
-        <input
-            type="hidden"
-            name="csrf_token"
-            value="<?= escapar($csrfToken); ?>"
-        >
-
-        <div class="campo">
-
-            <label for="monto">
-                Monto recibido
-            </label>
-
-            <input
-                type="number"
-                id="monto"
-                name="monto"
-                step="0.01"
-                min="0.01"
-                max="<?= number_format($saldoPendiente, 2, '.', ''); ?>"
-                value="<?= number_format($saldoPendiente, 2, '.', ''); ?>"
-                required
+            <form
+                method="POST"
+                action="registrar_pago.php"
+                class="pago-formulario"
+                onsubmit="return confirm('¿Confirmas que ya recibiste este pago?');"
             >
 
-        </div>
+                <input
+                    type="hidden"
+                    name="id_cuenta"
+                    value="<?= (int) $idCuenta; ?>"
+                >
 
-        <div class="campo">
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?= escapar($csrfToken); ?>"
+                >
 
-            <label for="metodo">
-                Método de pago
-            </label>
+                <div class="campo">
 
-            <select
-                name="metodo"
-                id="metodo"
-                required
-            >
+                    <label for="monto">Importe recibido</label>
 
-                <option value="efectivo">
-                    Efectivo
-                </option>
+                    <input
+                        type="number"
+                        id="monto"
+                        name="monto"
+                        min="0.01"
+                        step="0.01"
+                        max="<?= number_format($saldoPendiente, 2, '.', ''); ?>"
+                        placeholder="0.00"
+                        required
+                    >
 
-                <option value="tarjeta">
-                    Tarjeta
-                </option>
+                </div>
 
-                <option value="transferencia">
-                    Transferencia
-                </option>
+                <div class="campo">
 
-                <option value="otro">
-                    Otro
-                </option>
+                    <label for="metodo">Método de pago</label>
 
-            </select>
+                    <select name="metodo" id="metodo" required>
+                        <option value="efectivo">Efectivo</option>
+                        <option value="tarjeta">Tarjeta</option>
+                        <option value="transferencia">Transferencia</option>
+                        <option value="otro">Otro</option>
+                    </select>
 
-        </div>
+                </div>
 
-        <div class="formulario-acciones">
+                <div class="acciones-pago">
 
-            <button
-                type="submit"
-                class="boton-pago"
-                onclick="return confirm('¿Confirmas que este pago ya fue recibido?');"
-            >
-                Registrar pago
-            </button>
+                    <button
+                        type="button"
+                        class="btn btn-secundario"
+                        id="pagarCompleto"
+                        data-saldo="<?= number_format(
+                            $saldoPendiente,
+                            2,
+                            '.',
+                            ''
+                        ); ?>"
+                    >
+                        Pagar saldo completo
+                    </button>
 
-        </div>
+                    <button class="btn btn-verde" type="submit">
+                        Registrar pago
+                    </button>
 
-    </form>
+                </div>
 
-</div>
+            </form>
 
-<?php endif; ?>
-
-<!-- CERRAR CUENTA -->
-
-<div class="card">
-
-    <h2>✅ Cierre de cuenta</h2>
-
-    <?php if ($cuentaCerrada): ?>
-
-        <div class="aviso-exito">
-            Esta cuenta ya está cerrada.
-        </div>
-
-    <?php elseif ($puedeCerrar): ?>
-
-        <div class="aviso-exito">
-            La cuenta está completamente pagada
-            y puede cerrarse.
-        </div>
-
-        <form
-            method="POST"
-            action="cerrar.php"
-            onsubmit="return confirm('¿Cerrar definitivamente esta cuenta?');"
-        >
-
-            <input
-                type="hidden"
-                name="id_cuenta"
-                value="<?= (int) $idCuenta; ?>"
-            >
-
-            <input
-                type="hidden"
-                name="csrf_token"
-                value="<?= escapar($csrfToken); ?>"
-            >
-
-            <button
-                type="submit"
-                class="boton-cerrar"
-            >
-                Cerrar cuenta
-            </button>
-
-        </form>
-
-    <?php else: ?>
-
-        <div class="aviso">
-
-            Esta cuenta todavía tiene un saldo pendiente
-            de <?= dinero($saldoPendiente); ?>.
-
-            Registra el pago correspondiente
-            antes de cerrarla.
-
-        </div>
+        </section>
 
     <?php endif; ?>
 
-</div>
+    <!-- HISTORIAL DE PAGOS -->
+
+    <details class="historial-desplegable">
+
+        <summary>
+            Historial de pagos (<?= count($pagos); ?>)
+        </summary>
+
+        <div class="historial-contenido">
+
+            <?php if (empty($pagos)): ?>
+
+                <p class="detalle-vacio">
+                    No hay pagos registrados.
+                </p>
+
+            <?php else: ?>
+
+                <div class="pagos-lista">
+
+                    <?php foreach ($pagos as $pago): ?>
+
+                        <div class="pago-item">
+
+                            <div>
+                                <div class="pago-metodo">
+                                    <?= escapar(ucfirst($pago['metodo'])); ?>
+                                </div>
+
+                                <div class="pago-meta">
+                                    <?= escapar(fechaCorta($pago['fecha_pago'])); ?>
+                                    · <?= escapar($pago['estado']); ?>
+                                </div>
+                            </div>
+
+                            <strong class="pago-importe">
+                                <?= dinero($pago['monto_aplicado']); ?>
+                            </strong>
+
+                        </div>
+
+                    <?php endforeach; ?>
+
+                </div>
+
+            <?php endif; ?>
+
+        </div>
+
+    </details>
+
+    <!-- CIERRE DE CUENTA -->
+
+    <section class="card">
+
+        <div class="detalle-seccion-titulo">
+            <h2>Cierre de cuenta</h2>
+        </div>
+
+        <?php if ($cuentaCerrada): ?>
+
+            <div class="cierre-aviso exito">
+                Esta cuenta ya está cerrada.
+            </div>
+
+        <?php elseif ($puedeCerrar): ?>
+
+            <div class="cierre-aviso exito">
+                La cuenta está completamente pagada y puede cerrarse.
+            </div>
+
+            <form
+                method="POST"
+                action="cerrar.php"
+                onsubmit="return confirm('¿Cerrar definitivamente esta cuenta?');"
+            >
+
+                <input
+                    type="hidden"
+                    name="id_cuenta"
+                    value="<?= (int) $idCuenta; ?>"
+                >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="<?= escapar($csrfToken); ?>"
+                >
+
+                <button class="btn btn-verde" type="submit">
+                    Cerrar cuenta
+                </button>
+
+            </form>
+
+        <?php else: ?>
+
+            <div class="cierre-aviso pendiente">
+                Esta cuenta todavía tiene un saldo pendiente de
+                <strong><?= dinero($saldoPendiente); ?></strong>.
+                Registra el pago correspondiente antes de cerrarla.
+            </div>
+
+        <?php endif; ?>
+
+    </section>
 
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+
+    const botonCompleto = document.getElementById('pagarCompleto');
+    const campoMonto = document.getElementById('monto');
+
+    if (botonCompleto && campoMonto) {
+
+        botonCompleto.addEventListener('click', function () {
+
+            const saldo = botonCompleto.dataset.saldo;
+
+            if (!/^\d+(\.\d{1,2})?$/.test(saldo)) {
+                return;
+            }
+
+            campoMonto.value = saldo;
+            campoMonto.focus();
+
+        });
+    }
+
+});
+</script>
 
 </body>
-
 </html>

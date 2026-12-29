@@ -334,6 +334,22 @@ CREATE TABLE aplicaciones_pago (
 ) ENGINE=InnoDB;
 
 -- =====================================================
+-- 14. CONFIGURACIÓN DE LIMPIEZA DE PEDIDOS
+-- Retención automática por restaurante.
+-- =====================================================
+
+CREATE TABLE configuracion_limpieza_pedidos (
+    id_restaurante INT PRIMARY KEY,
+    limpieza_automatica BOOLEAN NOT NULL DEFAULT FALSE,
+    dias_retencion SMALLINT UNSIGNED NOT NULL DEFAULT 90,
+    actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (id_restaurante)
+        REFERENCES restaurantes(id_restaurante)
+) ENGINE=InnoDB;
+
+-- =====================================================
 -- FIN DEL SCRIPT DE CREACION
 -- =====================================================
 

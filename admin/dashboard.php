@@ -1,16 +1,7 @@
 <?php
-/*
- * SMARTMENU QR
- * Dashboard administrativo
- * PHP 8.2 + MySQL + PDO
- */
 
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../config/database.php';
-
-/* =====================================================
-   FUNCIONES
-===================================================== */
 
 function escapar($valor): string
 {
@@ -32,13 +23,10 @@ function consultarNumero(
     return (int) $stmt->fetchColumn();
 }
 
-/* =====================================================
-   USUARIO Y RESTAURANTE
-===================================================== */
-
 $usuario = $_SESSION['usuario'];
-
 $idRestaurante = (int) $usuario['id_restaurante'];
+
+/* RESTAURANTE */
 
 $stmt = $pdo->prepare("
     SELECT nombre
@@ -49,99 +37,81 @@ $stmt = $pdo->prepare("
 
 $stmt->execute([$idRestaurante]);
 
-$nombreRestaurante = $stmt->fetchColumn();
+$nombreRestaurante = $stmt->fetchColumn() ?: 'SmartMenu QR';
 
-if (!$nombreRestaurante) {
-    $nombreRestaurante = 'SmartMenu QR';
-}
+/* ESTADÍSTICAS */
 
-/* =====================================================
-   ESTADÍSTICAS
-===================================================== */
-
-// Categorías
 $totalCategorias = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM categorias
-     WHERE id_restaurante = ?",
+    "SELECT COUNT(*) FROM categorias WHERE id_restaurante = ?",
     $idRestaurante
 );
 
-// Productos
 $totalProductos = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM productos
-     WHERE id_restaurante = ?",
+    "SELECT COUNT(*) FROM productos WHERE id_restaurante = ?",
     $idRestaurante
 );
 
-// Mesas
 $totalMesas = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM mesas
-     WHERE id_restaurante = ?",
+    "SELECT COUNT(*) FROM mesas WHERE id_restaurante = ?",
     $idRestaurante
 );
 
-// Pedidos pendientes
 $totalPedidos = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM pedidos p
-     INNER JOIN cuentas c
-         ON p.id_cuenta = c.id_cuenta
-     INNER JOIN mesas m
-         ON c.id_mesa = m.id_mesa
-     WHERE m.id_restaurante = ?
-     AND p.estado = 'pendiente'",
+    "
+    SELECT COUNT(*)
+    FROM pedidos p
+    INNER JOIN cuentas c ON p.id_cuenta = c.id_cuenta
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    WHERE m.id_restaurante = ?
+    AND p.estado = 'pendiente'
+    ",
     $idRestaurante
 );
 
-// Solicitudes pendientes
 $totalSolicitudes = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM solicitudes s
-     INNER JOIN cuentas c
-         ON s.id_cuenta = c.id_cuenta
-     INNER JOIN mesas m
-         ON c.id_mesa = m.id_mesa
-     WHERE m.id_restaurante = ?
-     AND s.estado = 'pendiente'",
+    "
+    SELECT COUNT(*)
+    FROM solicitudes s
+    INNER JOIN cuentas c ON s.id_cuenta = c.id_cuenta
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    WHERE m.id_restaurante = ?
+    AND s.estado = 'pendiente'
+    ",
     $idRestaurante
 );
 
-// Notificaciones sin leer
 $totalNotificaciones = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM notificaciones
-     WHERE id_restaurante = ?
-     AND leida = 0",
+    "
+    SELECT COUNT(*)
+    FROM notificaciones
+    WHERE id_restaurante = ?
+    AND leida = 0
+    ",
     $idRestaurante
 );
 
-// Cuentas abiertas
 $totalCuentas = consultarNumero(
     $pdo,
-    "SELECT COUNT(*)
-     FROM cuentas c
-     INNER JOIN mesas m
-         ON c.id_mesa = m.id_mesa
-     WHERE m.id_restaurante = ?
-     AND c.estado = 'abierta'",
+    "
+    SELECT COUNT(*)
+    FROM cuentas c
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
+    WHERE m.id_restaurante = ?
+    AND c.estado = 'abierta'
+    ",
     $idRestaurante
 );
 
-// Consumo acumulado
 $stmt = $pdo->prepare("
     SELECT COALESCE(SUM(c.total), 0)
     FROM cuentas c
-    INNER JOIN mesas m
-        ON c.id_mesa = m.id_mesa
+    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
     WHERE m.id_restaurante = ?
 ");
 
@@ -149,110 +119,28 @@ $stmt->execute([$idRestaurante]);
 
 $totalConsumo = (float) $stmt->fetchColumn();
 
-/* =====================================================
-   MENÚ
-===================================================== */
+/* NAVEGACIÓN */
 
 $modulos = [
-    [
-        'nombre' => 'Dashboard',
-        'icono' => '⌂',
-        'url' => 'dashboard.php'
-    ],
-    [
-        'nombre' => 'Categorías',
-        'icono' => '▦',
-        'url' => 'categorias/index.php'
-    ],
-    [
-        'nombre' => 'Productos',
-        'icono' => '◈',
-        'url' => 'productos/index.php'
-    ],
-    [
-        'nombre' => 'Mesas',
-        'icono' => '▤',
-        'url' => 'mesas/index.php'
-    ],
-    [
-        'nombre' => 'Pedidos',
-        'icono' => '▣',
-        'url' => 'pedidos/index.php'
-    ],
-    [
-        'nombre' => 'Solicitudes',
-        'icono' => '◎',
-        'url' => 'solicitudes/index.php'
-    ],
-    [
-        'nombre' => 'Notificaciones',
-        'icono' => '◉',
-        'url' => 'notificaciones/index.php'
-    ],
-    [
-        'nombre' => 'Cuentas',
-        'icono' => '◇',
-        'url' => 'cuentas/index.php'
-    ]
+    ['nombre' => 'Dashboard', 'icono' => '⌂', 'url' => 'dashboard.php'],
+    ['nombre' => 'Categorías', 'icono' => '▦', 'url' => 'categorias/index.php'],
+    ['nombre' => 'Productos', 'icono' => '◈', 'url' => 'productos/index.php'],
+    ['nombre' => 'Mesas', 'icono' => '▤', 'url' => 'mesas/index.php'],
+    ['nombre' => 'Pedidos', 'icono' => '▣', 'url' => 'pedidos/index.php'],
+    ['nombre' => 'Solicitudes', 'icono' => '◎', 'url' => 'solicitudes/index.php'],
+    ['nombre' => 'Notificaciones', 'icono' => '◉', 'url' => 'notificaciones/index.php'],
+    ['nombre' => 'Cuentas', 'icono' => '◇', 'url' => 'cuentas/index.php']
 ];
 
 $tarjetas = [
-    [
-        'titulo' => 'Categorías',
-        'valor' => $totalCategorias,
-        'icono' => '▦',
-        'id' => 'totalCategorias',
-        'url' => 'categorias/index.php'
-    ],
-    [
-        'titulo' => 'Productos',
-        'valor' => $totalProductos,
-        'icono' => '◈',
-        'id' => 'totalProductos',
-        'url' => 'productos/index.php'
-    ],
-    [
-        'titulo' => 'Mesas',
-        'valor' => $totalMesas,
-        'icono' => '▤',
-        'id' => 'totalMesas',
-        'url' => 'mesas/index.php'
-    ],
-    [
-        'titulo' => 'Pedidos pendientes',
-        'valor' => $totalPedidos,
-        'icono' => '▣',
-        'id' => 'totalPedidos',
-        'url' => 'pedidos/index.php'
-    ],
-    [
-        'titulo' => 'Solicitudes pendientes',
-        'valor' => $totalSolicitudes,
-        'icono' => '◎',
-        'id' => 'totalSolicitudes',
-        'url' => 'solicitudes/index.php'
-    ],
-    [
-        'titulo' => 'Notificaciones nuevas',
-        'valor' => $totalNotificaciones,
-        'icono' => '◉',
-        'id' => 'contadorNotificaciones',
-        'url' => 'notificaciones/index.php'
-    ],
-    [
-        'titulo' => 'Cuentas abiertas',
-        'valor' => $totalCuentas,
-        'icono' => '◇',
-        'id' => 'totalCuentas',
-        'url' => 'cuentas/index.php'
-    ],
-    [
-        'titulo' => 'Consumo acumulado',
-        'valor' => '$' . number_format($totalConsumo, 2),
-        'icono' => '$',
-        'id' => 'totalConsumo',
-        'url' => 'cuentas/index.php'
-    ]
+    ['titulo' => 'Categorías', 'valor' => $totalCategorias, 'id' => 'totalCategorias', 'icono' => '▦', 'url' => 'categorias/index.php'],
+    ['titulo' => 'Productos', 'valor' => $totalProductos, 'id' => 'totalProductos', 'icono' => '◈', 'url' => 'productos/index.php'],
+    ['titulo' => 'Mesas', 'valor' => $totalMesas, 'id' => 'totalMesas', 'icono' => '▤', 'url' => 'mesas/index.php'],
+    ['titulo' => 'Pedidos pendientes', 'valor' => $totalPedidos, 'id' => 'totalPedidos', 'icono' => '▣', 'url' => 'pedidos/index.php'],
+    ['titulo' => 'Solicitudes pendientes', 'valor' => $totalSolicitudes, 'id' => 'totalSolicitudes', 'icono' => '◎', 'url' => 'solicitudes/index.php'],
+    ['titulo' => 'Notificaciones nuevas', 'valor' => $totalNotificaciones, 'id' => 'contadorNotificaciones', 'icono' => '◉', 'url' => 'notificaciones/index.php'],
+    ['titulo' => 'Cuentas abiertas', 'valor' => $totalCuentas, 'id' => 'totalCuentas', 'icono' => '◇', 'url' => 'cuentas/index.php'],
+    ['titulo' => 'Consumo acumulado', 'valor' => '$' . number_format($totalConsumo, 2), 'id' => 'totalConsumo', 'icono' => '$', 'url' => 'cuentas/index.php']
 ];
 
 ?>
@@ -267,17 +155,17 @@ $tarjetas = [
 
 <style>
 :root {
-    --fondo: #0f1012;
-    --lateral: #17191c;
-    --tarjeta: #1d2024;
-    --tarjeta-hover: #25292e;
-    --borde: #30343a;
-    --texto: #f4f2ed;
-    --secundario: #a0a3aa;
+    --fondo: #101113;
+    --sidebar: #181a1d;
+    --tarjeta: #1e2024;
+    --tarjeta-hover: #282b30;
+    --borde: #303238;
+    --texto: #f5f3ef;
+    --secundario: #a1a1a6;
     --dorado: #c59d65;
-    --dorado-claro: #e0ba84;
+    --dorado-hover: #dbb782;
     --verde: #78ba92;
-    --rojo: #e38b8b;
+    --rojo: #d77d7d;
 }
 
 * {
@@ -286,19 +174,24 @@ $tarjetas = [
 
 body {
     margin: 0;
-    font-family: 'Segoe UI', Arial, sans-serif;
     background: var(--fondo);
     color: var(--texto);
+    font-family: 'Segoe UI', Arial, sans-serif;
     line-height: 1.5;
 }
 
+body.menu-abierto {
+    overflow: hidden;
+}
+
 a {
-    text-decoration: none;
     color: inherit;
+    text-decoration: none;
 }
 
 button {
     font: inherit;
+    cursor: pointer;
 }
 
 a:focus-visible,
@@ -307,59 +200,56 @@ button:focus-visible {
     outline-offset: 3px;
 }
 
-.layout {
+/* ESTRUCTURA */
+
+.dashboard {
     display: grid;
     grid-template-columns: 250px minmax(0, 1fr);
     min-height: 100vh;
 }
 
-/* BARRA LATERAL */
+/* SIDEBAR */
 
 .sidebar {
-    background: var(--lateral);
+    background: var(--sidebar);
     border-right: 1px solid var(--borde);
-    padding: 28px 18px;
+    padding: 26px 17px;
 }
 
-.marca {
-    padding: 5px 12px 28px;
-    border-bottom: 1px solid var(--borde);
-    margin-bottom: 25px;
-}
-
-.marca h2 {
+.sidebar-logo {
     color: var(--dorado);
-    font-size: 23px;
-    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    margin-bottom: 7px;
 }
 
-.marca p {
+.sidebar-subtitulo {
     color: var(--secundario);
     font-size: 12px;
-    margin: 8px 0 0;
+    margin: 0 0 30px;
 }
 
-.navegacion {
+.sidebar-menu {
     display: grid;
     gap: 7px;
 }
 
-.navegacion a {
+.sidebar-menu a {
     display: flex;
     align-items: center;
     gap: 13px;
-    padding: 13px 15px;
+    padding: 12px 14px;
     border-radius: 10px;
     color: var(--secundario);
     transition: background .2s, color .2s;
 }
 
-.navegacion a:hover {
+.sidebar-menu a:hover {
     background: var(--tarjeta-hover);
     color: var(--texto);
 }
 
-.navegacion a.activo {
+.sidebar-menu a.activo {
     background: #30291f;
     color: var(--dorado);
 }
@@ -370,37 +260,38 @@ button:focus-visible {
     font-size: 19px;
 }
 
-.salir {
-    margin-top: 30px;
-    padding: 20px 12px;
+.sidebar-salir {
     border-top: 1px solid var(--borde);
+    padding: 20px 12px;
+    margin-top: 30px;
 }
 
-.salir a {
+.sidebar-salir a {
     color: var(--rojo);
 }
 
 /* CONTENIDO */
 
 .contenido {
-    min-width: 0;
-    padding: 35px;
-    max-width: 1600px;
     width: 100%;
+    max-width: 1600px;
+    min-width: 0;
     margin: 0 auto;
+    padding: 32px;
 }
 
 .encabezado {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 20px;
-    margin-bottom: 15px;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 12px;
 }
 
 .encabezado h1 {
-    font-size: 32px;
-    margin: 0 0 8px;
+    margin: 0 0 7px;
+    font-size: 30px;
 }
 
 .encabezado p {
@@ -408,21 +299,21 @@ button:focus-visible {
     color: var(--secundario);
 }
 
-.restaurante {
-    color: var(--dorado);
+.restaurante-badge {
+    padding: 9px 15px;
     border: 1px solid var(--dorado);
-    border-radius: 30px;
-    padding: 10px 18px;
+    border-radius: 25px;
+    color: var(--dorado);
     font-size: 13px;
 }
 
-.estado-conexion {
-    font-size: 12px;
+.estado-estadisticas {
     color: var(--secundario);
-    margin: 10px 0 30px;
+    font-size: 12px;
+    margin: 12px 0 27px;
 }
 
-.estado-conexion::before {
+.estado-estadisticas::before {
     content: '●';
     color: var(--verde);
     margin-right: 8px;
@@ -433,116 +324,148 @@ button:focus-visible {
 .estadisticas {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 18px;
-    margin-bottom: 32px;
+    gap: 15px;
+    margin-bottom: 28px;
 }
 
-.tarjeta {
+.estadistica {
     display: block;
+    min-width: 0;
+    padding: 20px;
     background: var(--tarjeta);
     border: 1px solid var(--borde);
-    border-radius: 16px;
-    padding: 23px;
-    min-width: 0;
-    transition: border-color .2s, transform .2s;
+    border-radius: 15px;
+    transition: border-color .2s;
 }
 
-.tarjeta:hover {
+.estadistica:hover {
     border-color: var(--dorado);
-    transform: translateY(-2px);
 }
 
-.tarjeta-icono {
+.estadistica-icono {
+    font-size: 23px;
     color: var(--dorado);
-    font-size: 26px;
-    margin-bottom: 17px;
-}
-
-.tarjeta-titulo {
-    color: var(--secundario);
-    font-size: 13px;
     margin-bottom: 10px;
 }
 
-.tarjeta-valor {
-    font-size: 29px;
+.estadistica-nombre {
+    color: var(--secundario);
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.estadistica-valor {
+    color: var(--texto);
+    font-size: 27px;
     font-weight: 700;
     overflow-wrap: anywhere;
 }
 
-.tarjeta.destacada {
+.estadistica.destacada {
     border-color: #725a3d;
 }
 
-.tarjeta.destacada .tarjeta-valor {
+.estadistica.destacada .estadistica-valor {
     color: var(--dorado);
 }
 
 /* SECCIONES */
 
-.panel {
+.seccion {
     background: var(--tarjeta);
     border: 1px solid var(--borde);
-    border-radius: 18px;
-    padding: 26px;
-    margin-bottom: 25px;
+    border-radius: 17px;
+    padding: 23px;
+    margin-bottom: 22px;
 }
 
-.panel h2 {
-    font-size: 21px;
-    margin: 0 0 20px;
+.seccion h2 {
+    margin: 0;
+    font-size: 20px;
 }
 
-.panel-encabezado {
+.seccion-encabezado {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 15px;
+    gap: 12px;
     flex-wrap: wrap;
+    margin-bottom: 18px;
 }
 
 .etiqueta {
-    background: #30291f;
     color: var(--dorado);
-    border-radius: 30px;
-    padding: 8px 14px;
+    background: #30291f;
+    border-radius: 20px;
+    padding: 7px 12px;
     font-size: 12px;
+}
+
+/* BOTONES */
+
+.boton {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    padding: 11px 17px;
+    min-height: 43px;
+    background: var(--dorado);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    color: #111;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.boton:hover {
+    background: var(--dorado-hover);
+}
+
+.boton-secundario {
+    background: transparent;
+    color: var(--texto);
+    border-color: var(--borde);
+}
+
+.boton-secundario:hover {
+    background: var(--tarjeta-hover);
+}
+
+.acciones-notificaciones,
+.accesos-rapidos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 17px 0;
 }
 
 /* NOTIFICACIONES */
 
 #estadoNotificaciones {
     color: var(--secundario);
-    font-size: 14px;
+    font-size: 13px;
 }
 
 .notificacion-item {
-    background: #26292d;
+    background: #25272b;
     border: 1px solid var(--borde);
     border-left: 3px solid var(--dorado);
     border-radius: 12px;
-    padding: 17px;
-    margin: 12px 0;
+    padding: 16px;
+    margin-bottom: 11px;
 }
 
 .notificacion-titulo {
     display: block;
     font-size: 15px;
+    color: var(--texto);
 }
 
-.notificacion-mensaje {
-    color: var(--secundario);
-    font-size: 14px;
-    margin: 8px 0;
-}
-
+.notificacion-mensaje,
 .notificacion-fecha {
     color: var(--secundario);
     font-size: 12px;
-}
-
-.sin-notificaciones {
-    color: var(--secundario);
 }
 
 .notificacion-alerta {
@@ -550,71 +473,69 @@ button:focus-visible {
     font-weight: 700;
 }
 
+.sin-notificaciones {
+    color: var(--secundario);
+    padding: 12px 0;
+}
+
 .aviso-pedido {
     background: #30291f;
     border: 1px solid var(--dorado);
     border-left: 4px solid var(--dorado);
-    border-radius: 12px;
-    padding: 18px;
-    margin: 18px 0;
-    font-weight: 600;
+    padding: 16px;
+    border-radius: 11px;
+    margin: 17px 0;
 }
 
 .aviso-pedido[hidden] {
     display: none;
 }
 
-/* NOTIFICACIONES DE PEDIDOS */
-
-.pedido-notificacion {
-    border-left: 3px solid var(--dorado);
-    padding: 20px;
-}
+/* TARJETAS DE PEDIDOS EN NOTIFICACIONES */
 
 .pedido-notificacion-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 15px;
     flex-wrap: wrap;
+    gap: 10px;
     margin-bottom: 12px;
 }
 
 .pedido-notificacion-mesa {
+    font-size: 18px;
     color: var(--texto);
-    font-size: 19px;
-    font-weight: 700;
 }
 
 .pedido-notificacion-hora {
     color: var(--secundario);
-    font-size: 13px;
+    font-size: 12px;
 }
 
 .pedido-notificacion-etiqueta {
     display: inline-block;
-    background: #30291f;
     color: var(--dorado);
-    padding: 5px 12px;
+    background: #30291f;
     border-radius: 20px;
+    padding: 5px 11px;
     font-size: 12px;
-    margin-bottom: 15px;
+    margin-bottom: 12px;
 }
 
 .pedido-notificacion-productos {
     list-style: none;
     padding: 0;
-    margin: 10px 0 15px;
+    margin: 8px 0 13px;
 }
 
 .pedido-notificacion-productos li {
     display: flex;
     justify-content: space-between;
-    gap: 15px;
+    gap: 12px;
     padding: 8px 0;
     border-bottom: 1px solid var(--borde);
     color: var(--secundario);
-    font-size: 14px;
+    font-size: 13px;
 }
 
 .pedido-notificacion-productos strong {
@@ -625,142 +546,229 @@ button:focus-visible {
     color: var(--dorado);
     font-size: 17px;
     font-weight: 700;
-    margin: 15px 0;
+    margin: 12px 0;
 }
 
 .pedido-notificacion-boton {
-    font-size: 13px;
-    padding: 9px 15px;
+    font-size: 12px;
+    padding: 9px 13px;
 }
 
-@media (max-width: 600px) {
-    .pedido-notificacion {
-        padding: 15px;
-    }
+/* MENÚ MÓVIL */
 
-    .pedido-notificacion-mesa {
-        font-size: 17px;
-    }
+.barra-movil,
+.menu-overlay {
+    display: none;
 }
 
-/* BOTONES */
-
-.boton {
-    display: inline-flex;
-    justify-content: center;
+.barra-movil {
     align-items: center;
-    gap: 8px;
-    padding: 12px 19px;
-    border-radius: 10px;
-    background: var(--dorado);
-    color: #111;
+    gap: 12px;
+    padding: 13px 16px;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--borde);
+}
+
+.barra-movil-titulo {
+    flex: 1;
+    min-width: 0;
     font-weight: 700;
-    font-size: 14px;
-    border: none;
-    cursor: pointer;
+    color: var(--dorado);
 }
 
-.boton:hover {
-    background: var(--dorado-claro);
-}
-
-.boton-secundario {
-    background: transparent;
-    color: var(--texto);
+.boton-menu {
+    width: 43px;
+    height: 43px;
     border: 1px solid var(--borde);
+    border-radius: 10px;
+    background: var(--tarjeta);
+    color: var(--texto);
+    font-size: 23px;
 }
 
-.boton-secundario:hover {
-    background: var(--tarjeta-hover);
-}
-
-.controles {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin: 20px 0;
-}
-
-.accesos {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
+.menu-cerrar {
+    display: none;
 }
 
 .pie {
+    margin-top: 30px;
     color: var(--secundario);
     font-size: 12px;
-    margin-top: 35px;
 }
 
-/* RESPONSIVE */
+/* TABLETS */
 
-@media (max-width: 1150px) {
+@media (max-width: 1100px) {
     .estadisticas {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
+/* MÓVILES */
+
 @media (max-width: 760px) {
-    .layout {
-        grid-template-columns: 1fr;
+
+    .dashboard {
+        display: block;
+    }
+
+    .barra-movil {
+        display: flex;
+        position: sticky;
+        top: 0;
+        z-index: 30;
     }
 
     .sidebar {
-        border-right: none;
-        border-bottom: 1px solid var(--borde);
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(290px, 85vw);
+        z-index: 50;
+        overflow-y: auto;
+        transform: translateX(-105%);
+        transition: transform .25s ease;
+        box-shadow: 12px 0 30px rgba(0,0,0,.25);
     }
 
-    .navegacion {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .sidebar.abierta {
+        transform: translateX(0);
+    }
+
+    .menu-cerrar {
+        display: block;
+        float: right;
+        background: transparent;
+        border: none;
+        color: var(--texto);
+        font-size: 24px;
+    }
+
+    .menu-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        background: rgba(0,0,0,.65);
+    }
+
+    .menu-overlay.visible {
+        display: block;
     }
 
     .contenido {
-        padding: 20px;
-    }
-
-    .encabezado {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-}
-
-@media (max-width: 480px) {
-    .estadisticas,
-    .navegacion {
-        grid-template-columns: 1fr;
+        padding: 20px 15px;
     }
 
     .encabezado h1 {
-        font-size: 26px;
+        font-size: 25px;
     }
 
-    .panel {
-        padding: 18px;
+    .restaurante-badge {
+        font-size: 12px;
     }
 
-    .controles .boton {
+    .estadisticas {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .estadistica {
+        padding: 15px;
+    }
+
+    .estadistica-icono {
+        font-size: 20px;
+    }
+
+    .estadistica-valor {
+        font-size: 23px;
+    }
+
+    .seccion {
+        padding: 17px;
+    }
+
+    .seccion h2 {
+        font-size: 18px;
+    }
+}
+
+@media (max-width: 380px) {
+    .estadisticas {
+        grid-template-columns: 1fr;
+    }
+
+    .acciones-notificaciones .boton {
         width: 100%;
     }
 }
-</style>
 
+@media (prefers-reduced-motion: reduce) {
+    .sidebar {
+        transition: none;
+    }
+}
+</style>
 </head>
 
 <body>
 
-<div class="layout">
+<!-- BARRA MÓVIL -->
 
-    <!-- SIDEBAR -->
+<div class="barra-movil">
 
-    <aside class="sidebar">
+    <button
+        type="button"
+        class="boton-menu"
+        id="abrirMenu"
+        aria-label="Abrir menú"
+        aria-controls="sidebar"
+        aria-expanded="false"
+    >
+        ☰
+    </button>
 
-        <div class="marca">
-            <h2>☕ SmartMenu QR</h2>
-            <p>Panel de administración</p>
+    <span class="barra-movil-titulo">
+        SmartMenu QR
+    </span>
+
+    <a
+        href="notificaciones/index.php"
+        aria-label="Ver notificaciones"
+        style="color:var(--dorado);font-size:21px;"
+    >
+        ♧
+    </a>
+
+</div>
+
+<div class="menu-overlay" id="menuOverlay" hidden></div>
+
+<div class="dashboard">
+
+    <!-- NAVEGACIÓN -->
+
+    <aside class="sidebar" id="sidebar">
+
+        <button
+            type="button"
+            class="menu-cerrar"
+            id="cerrarMenu"
+            aria-label="Cerrar menú"
+        >
+            ×
+        </button>
+
+        <div class="sidebar-logo">
+            ☕ SmartMenu QR
         </div>
 
-        <nav class="navegacion" aria-label="Navegación principal">
+        <p class="sidebar-subtitulo">
+            Panel de administración
+        </p>
+
+        <nav class="sidebar-menu" aria-label="Navegación principal">
 
             <?php foreach ($modulos as $modulo): ?>
 
@@ -768,20 +776,18 @@ button:focus-visible {
                     href="<?= escapar($modulo['url']); ?>"
                     class="<?= $modulo['nombre'] === 'Dashboard' ? 'activo' : ''; ?>"
                 >
-
-                    <span class="nav-icono">
+                    <span class="nav-icono" aria-hidden="true">
                         <?= escapar($modulo['icono']); ?>
                     </span>
 
                     <?= escapar($modulo['nombre']); ?>
-
                 </a>
 
             <?php endforeach; ?>
 
         </nav>
 
-        <div class="salir">
+        <div class="sidebar-salir">
             <a href="logout.php">
                 Cerrar sesión
             </a>
@@ -800,13 +806,11 @@ button:focus-visible {
 
                 <p>
                     Bienvenido,
-                    <strong>
-                        <?= escapar($usuario['nombre']); ?>
-                    </strong>
+                    <strong><?= escapar($usuario['nombre'] ?? 'Administrador'); ?></strong>
                 </p>
             </div>
 
-            <span class="restaurante">
+            <span class="restaurante-badge">
                 <?= escapar($nombreRestaurante); ?>
             </span>
 
@@ -814,7 +818,7 @@ button:focus-visible {
 
         <p
             id="estadoEstadisticas"
-            class="estado-conexion"
+            class="estado-estadisticas"
             role="status"
         >
             Conectando con el servidor...
@@ -822,29 +826,29 @@ button:focus-visible {
 
         <!-- ESTADÍSTICAS -->
 
-        <section class="estadisticas" aria-label="Resumen general">
+        <section class="estadisticas" aria-label="Resumen del restaurante">
 
             <?php foreach ($tarjetas as $tarjeta): ?>
 
                 <a
-                    class="tarjeta <?= in_array(
+                    href="<?= escapar($tarjeta['url']); ?>"
+                    class="estadistica <?= in_array(
                         $tarjeta['id'],
                         ['contadorNotificaciones', 'totalConsumo'],
                         true
                     ) ? 'destacada' : ''; ?>"
-                    href="<?= escapar($tarjeta['url']); ?>"
                 >
 
-                    <div class="tarjeta-icono">
+                    <div class="estadistica-icono">
                         <?= escapar($tarjeta['icono']); ?>
                     </div>
 
-                    <div class="tarjeta-titulo">
+                    <div class="estadistica-nombre">
                         <?= escapar($tarjeta['titulo']); ?>
                     </div>
 
                     <div
-                        class="tarjeta-valor"
+                        class="estadistica-valor"
                         id="<?= escapar($tarjeta['id']); ?>"
                     >
                         <?= escapar($tarjeta['valor']); ?>
@@ -858,9 +862,9 @@ button:focus-visible {
 
         <!-- NOTIFICACIONES -->
 
-        <section class="panel">
+        <section class="seccion">
 
-            <div class="panel-encabezado">
+            <div class="seccion-encabezado">
 
                 <h2>Notificaciones en tiempo real</h2>
 
@@ -874,20 +878,11 @@ button:focus-visible {
                 Consultando notificaciones...
             </p>
 
-            <div class="controles">
-
-                <button
-                    type="button"
-                    id="botonSonido"
-                    class="boton"
-                    aria-pressed="false"
-                >
-                    🔇 Activar sonido
-                </button>
+            <div class="acciones-notificaciones">
 
                 <a
-                    href="pedidos/index.php"
                     class="boton boton-secundario"
+                    href="pedidos/index.php"
                 >
                     Ver pedidos
                 </a>
@@ -902,33 +897,29 @@ button:focus-visible {
             ></div>
 
             <div id="listaNotificaciones">
-
                 <p class="sin-notificaciones">
                     Cargando notificaciones...
                 </p>
-
             </div>
 
-            <div class="controles">
-
-                <a
-                    href="notificaciones/index.php"
-                    class="boton"
-                >
-                    Ver todas las notificaciones
-                </a>
-
-            </div>
+            <a
+                class="boton"
+                href="notificaciones/index.php"
+            >
+                Ver todas las notificaciones
+            </a>
 
         </section>
 
         <!-- ACCESOS RÁPIDOS -->
 
-        <section class="panel">
+        <section class="seccion">
 
-            <h2>Accesos rápidos</h2>
+            <div class="seccion-encabezado">
+                <h2>Accesos rápidos</h2>
+            </div>
 
-            <div class="accesos">
+            <div class="accesos-rapidos">
 
                 <a class="boton" href="pedidos/index.php">
                     Pedidos
@@ -942,12 +933,12 @@ button:focus-visible {
                     Cuentas
                 </a>
 
-                <a class="boton" href="productos/index.php">
-                    Productos
-                </a>
-
                 <a class="boton" href="mesas/index.php">
                     Mesas
+                </a>
+
+                <a class="boton" href="productos/index.php">
+                    Productos
                 </a>
 
             </div>
@@ -962,10 +953,77 @@ button:focus-visible {
 
 </div>
 
-<!-- ACTUALIZACIONES AUTOMÁTICAS -->
+<!-- JAVASCRIPT EXISTENTE -->
 
-<script src="/smartmenu_qr/assets/js/notificaciones.js?v=3"></script>
-<script src="/smartmenu_qr/assets/js/estadisticas.js"></script>
+<script src="/smartmenu_qr/assets/js/notificaciones.js?v=4"></script>
+<script src="/smartmenu_qr/assets/js/estadisticas.js?v=2"></script>
+
+<!-- NAVEGACIÓN MÓVIL -->
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+
+    const abrir = document.getElementById('abrirMenu');
+    const cerrar = document.getElementById('cerrarMenu');
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('menuOverlay');
+
+    if (!abrir || !cerrar || !sidebar || !overlay) {
+        return;
+    }
+
+    let ultimoFoco = null;
+
+    function abrirMenu() {
+        ultimoFoco = document.activeElement;
+        sidebar.classList.add('abierta');
+        overlay.classList.add('visible');
+        overlay.hidden = false;
+        document.body.classList.add('menu-abierto');
+        abrir.setAttribute('aria-expanded', 'true');
+        cerrar.focus();
+    }
+
+    function cerrarMenu() {
+        sidebar.classList.remove('abierta');
+        overlay.classList.remove('visible');
+        overlay.hidden = true;
+        document.body.classList.remove('menu-abierto');
+        abrir.setAttribute('aria-expanded', 'false');
+
+        if (ultimoFoco && typeof ultimoFoco.focus === 'function') {
+            ultimoFoco.focus();
+        }
+    }
+
+    abrir.addEventListener('click', abrirMenu);
+    cerrar.addEventListener('click', cerrarMenu);
+    overlay.addEventListener('click', cerrarMenu);
+
+    document.addEventListener('keydown', function (evento) {
+        if (evento.key === 'Escape' && sidebar.classList.contains('abierta')) {
+            cerrarMenu();
+        }
+    });
+
+    sidebar.querySelectorAll('a').forEach(function (enlace) {
+        enlace.addEventListener('click', function () {
+            if (sidebar.classList.contains('abierta')) {
+                cerrarMenu();
+            }
+        });
+    });
+
+    const media = window.matchMedia('(min-width: 761px)');
+
+    media.addEventListener('change', function (evento) {
+        if (evento.matches && sidebar.classList.contains('abierta')) {
+            cerrarMenu();
+        }
+    });
+
+});
+</script>
 
 </body>
 </html>

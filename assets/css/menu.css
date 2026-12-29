@@ -197,6 +197,86 @@ a:focus-visible {
 
 .categoria {
     margin-bottom: 35px;
+    scroll-margin-top: 68px;
+}
+
+.navegacion-categorias {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    margin: 0 0 22px;
+    padding: 8px;
+    background: rgba(28, 30, 33, .96);
+    border: 1px solid var(--borde);
+    border-radius: 14px;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, .18);
+    backdrop-filter: blur(12px);
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.navegacion-categorias .pestana-categoria {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 6px 13px 6px 8px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    color: var(--secundario);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        border-color .2s,
+        color .2s,
+        background .2s,
+        transform .2s;
+}
+
+.navegacion-categorias .pestana-categoria:hover,
+.navegacion-categorias .pestana-categoria:focus-visible {
+    background: var(--tarjeta-hover);
+    border-color: var(--borde);
+    color: var(--texto);
+}
+
+.navegacion-categorias .pestana-categoria:hover {
+    transform: translateY(-1px);
+}
+
+.navegacion-categorias .pestana-categoria[aria-selected="true"] {
+    background: linear-gradient(135deg, #3b3225, #2c271f);
+    border-color: rgba(197, 157, 101, .55);
+    color: var(--dorado);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+
+.navegacion-categorias .pestana-categoria span {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .05);
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.navegacion-categorias .pestana-categoria[aria-selected="true"] span {
+    background: rgba(197, 157, 101, .12);
+    border-color: rgba(197, 157, 101, .18);
+}
+
+.categoria[hidden] {
+    display: none;
 }
 
 .nombre-categoria {

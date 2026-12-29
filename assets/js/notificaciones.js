@@ -3,7 +3,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const contador = document.getElementById('contadorNotificaciones');
     const lista = document.getElementById('listaNotificaciones');
     const estado = document.getElementById('estadoNotificaciones');
-    const botonSonido = document.getElementById('botonSonido');
     const aviso = document.getElementById('avisoPedido');
 
     if (!contador || !lista || !estado) {
@@ -12,7 +11,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const url = '/smartmenu_qr/admin/notificaciones/consultar.php';
 
-    let sonidoActivo = false;
     let audioContext = null;
     let ultimoId = 0;
     let primeraConsulta = true;
@@ -24,10 +22,19 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    function reproducirSonido() {
+    async function reproducirSonido() {
 
-        if (!sonidoActivo || !audioContext) {
+        if (!audioContext) {
             return;
+        }
+
+        if (audioContext.state !== 'running') {
+            try {
+                await audioContext.resume();
+            } catch (error) {
+                console.error('No se pudo reanudar el audio:', error);
+                return;
+            }
         }
 
         if (audioContext.state !== 'running') {
@@ -67,62 +74,39 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | ACTIVAR SONIDO
-    |--------------------------------------------------------------------------
-    */
+    function prepararAudio() {
 
-    if (botonSonido) {
+        window.removeEventListener('pointerdown', prepararAudio);
+        window.removeEventListener('keydown', prepararAudio);
 
-        botonSonido.addEventListener('click', async function () {
+        const AudioContextClass =
+            window.AudioContext || window.webkitAudioContext;
 
-            if (sonidoActivo) {
+        if (!AudioContextClass) {
+            console.error('Este navegador no admite reproducción de audio.');
+            return;
+        }
 
-                sonidoActivo = false;
-                botonSonido.textContent = '🔇 Activar sonido';
-                botonSonido.setAttribute('aria-pressed', 'false');
+        try {
 
-                return;
+            if (!audioContext) {
+                audioContext = new AudioContextClass();
             }
 
-            try {
-
-                const AudioContextClass =
-                    window.AudioContext || window.webkitAudioContext;
-
-                if (!AudioContextClass) {
-                    alert('Tu navegador no admite sonido.');
-                    return;
-                }
-
-                if (!audioContext) {
-                    audioContext = new AudioContextClass();
-                }
-
-                await audioContext.resume();
-
-                sonidoActivo = audioContext.state === 'running';
-
-                botonSonido.textContent = sonidoActivo
-                    ? '🔊 Sonido activado'
-                    : '🔇 Activar sonido';
-
-                botonSonido.setAttribute(
-                    'aria-pressed',
-                    String(sonidoActivo)
-                );
-
-                if (sonidoActivo) {
-                    reproducirSonido();
-                }
-
-            } catch (error) {
-
-                console.error(error);
+            if (audioContext.state === 'suspended') {
+                audioContext.resume().catch(function (error) {
+                    console.error('No se pudo habilitar el audio:', error);
+                });
             }
-        });
+
+        } catch (error) {
+
+            console.error('No se pudo inicializar el audio:', error);
+        }
     }
+
+    window.addEventListener('pointerdown', prepararAudio, { once: true });
+    window.addEventListener('keydown', prepararAudio, { once: true });
 
     /*
     |--------------------------------------------------------------------------

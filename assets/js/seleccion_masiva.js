@@ -66,9 +66,14 @@ document.addEventListener('DOMContentLoaded', function () {
             ? boton.value
             : 'actualizar';
 
+        const mensajePersonalizado =
+            boton && boton.dataset.confirmMessage;
+
         const confirmado = confirm(
-            '¿Aplicar "' + accion + '" a los ' +
-            cantidad + ' registros seleccionados?'
+            mensajePersonalizado
+                ? mensajePersonalizado.replace('{cantidad}', cantidad)
+                : '¿Aplicar "' + accion + '" a los ' +
+                  cantidad + ' registros seleccionados?'
         );
 
         if (!confirmado) {

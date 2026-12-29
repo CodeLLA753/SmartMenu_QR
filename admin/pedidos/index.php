@@ -2,11 +2,97 @@
 
 require_once '../../config/auth.php';
 require_once '../../config/database.php';
+require_once __DIR__ . '/limpieza.php';
 
 $idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
 
 if (!isset($_SESSION['csrf_masivas'])) {
     $_SESSION['csrf_masivas'] = bin2hex(random_bytes(32));
+}
+
+$mensaje = $_SESSION['mensaje_masivo'] ?? '';
+$claseMensaje = $_SESSION['mensaje_masivo_tipo'] ?? 'mensaje-exito';
+unset($_SESSION['mensaje_masivo']);
+unset($_SESSION['mensaje_masivo_tipo']);
+
+$stmt = $pdo->prepare("
+    SELECT limpieza_automatica, dias_retencion
+    FROM configuracion_limpieza_pedidos
+    WHERE id_restaurante = ?
+");
+
+$stmt->execute([$idRestaurante]);
+
+$configuracionLimpieza = $stmt->fetch(PDO::FETCH_ASSOC) ?: [
+    'limpieza_automatica' => 0,
+    'dias_retencion' => 90
+];
+
+$pedidosEliminadosAutomaticamente = 0;
+
+if ((int) $configuracionLimpieza['limpieza_automatica'] === 1) {
+
+    try {
+
+        for ($lote = 0; $lote < 10; $lote++) {
+
+            $stmt = $pdo->prepare("
+                SELECT p.id_pedido
+                FROM pedidos p
+                INNER JOIN cuentas c
+                    ON p.id_cuenta = c.id_cuenta
+                INNER JOIN mesas m
+                    ON c.id_mesa = m.id_mesa
+                WHERE m.id_restaurante = ?
+                AND c.estado = 'cerrada'
+                AND p.estado IN ('entregado', 'cancelado')
+                AND p.fecha_pedido < DATE_SUB(NOW(), INTERVAL ? DAY)
+                ORDER BY p.fecha_pedido ASC, p.id_pedido ASC
+                LIMIT 500
+            ");
+
+            $stmt->execute([
+                $idRestaurante,
+                (int) $configuracionLimpieza['dias_retencion']
+            ]);
+
+            $idsAntiguos = array_map(
+                'intval',
+                $stmt->fetchAll(PDO::FETCH_COLUMN)
+            );
+
+            if (empty($idsAntiguos)) {
+                break;
+            }
+
+            $pedidosEliminadosAutomaticamente += eliminarPedidosTerminados(
+                $pdo,
+                $idRestaurante,
+                $idsAntiguos
+            );
+
+            if (count($idsAntiguos) < 500) {
+                break;
+            }
+        }
+
+        if ($pedidosEliminadosAutomaticamente > 0) {
+            $mensaje = sprintf(
+                'Limpieza automática: se eliminaron %d pedidos antiguos.',
+                $pedidosEliminadosAutomaticamente
+            );
+        }
+
+    } catch (Throwable $e) {
+
+        error_log(
+            'SmartMenu QR - Limpieza automática de pedidos: ' .
+            $e->getMessage()
+        );
+
+        $mensaje = 'No se pudo completar la limpieza automática de pedidos.';
+        $claseMensaje = 'mensaje-error';
+    }
 }
 
 $estados = [
@@ -53,9 +139,6 @@ $stmt->execute($parametros);
 
 $pedidos = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-$mensaje = $_SESSION['mensaje_masivo'] ?? '';
-unset($_SESSION['mensaje_masivo']);
-
 function escapar($valor) {
     return htmlspecialchars(
         (string) ($valor ?? ''),
@@ -76,7 +159,7 @@ function escapar($valor) {
 
 <title>Pedidos | SmartMenu QR</title>
 
-<link rel="stylesheet" href="/smartmenu_qr/assets/css/style.css">
+<link rel="stylesheet" href="/smartmenu_qr/assets/css/admin.css?v=3">
 
 <style>
 
@@ -100,15 +183,60 @@ function escapar($valor) {
     opacity: .85;
 }
 
+.herramientas .btn-rojo {
+    background: #4a292d;
+    color: #f1aaaa;
+    border: 1px solid #704047;
+}
+
+.herramientas .btn-rojo:hover {
+    background: #60343a;
+    color: #fff;
+}
+
+.configuracion-limpieza p {
+    color: var(--secundario);
+}
+
+.configuracion-limpieza h2 {
+    margin-top: 0;
+}
+
+.formulario-limpieza {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.opcion-limpieza {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.campo-retencion {
+    display: grid;
+    gap: 5px;
+}
+
+.campo-retencion label {
+    margin: 0;
+    font-size: 13px;
+}
+
+.campo-retencion input {
+    width: 130px;
+}
+
 .tabla-responsive {
     overflow-x: auto;
 }
 
-.mensaje {
-    background: #d1e7dd;
-    padding: 15px;
-    border-radius: 8px;
-    margin-bottom: 20px;
+.nota-eliminar {
+    color: var(--secundario);
+    font-size: 12px;
 }
 
 .filtros {
@@ -122,6 +250,15 @@ function escapar($valor) {
 
 @media(max-width:600px) {
     .herramientas button {
+        width: 100%;
+    }
+
+    .formulario-limpieza {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .campo-retencion input {
         width: 100%;
     }
 }
@@ -140,17 +277,69 @@ function escapar($valor) {
 <a href="../dashboard.php">← Volver al Dashboard</a>
 </p>
 
-<div class="card">
-
-<h2>Pedidos registrados</h2>
-
 <?php if ($mensaje): ?>
 
-<div class="mensaje">
+<div class="mensaje <?= escapar($claseMensaje); ?>" role="status">
     <?= escapar($mensaje); ?>
 </div>
 
 <?php endif; ?>
+
+<section class="card configuracion-limpieza">
+
+    <h2>Limpieza automática</h2>
+
+    <p>
+        La limpieza se ejecuta al abrir este panel y solo elimina pedidos
+        entregados o cancelados de cuentas cerradas.
+    </p>
+
+    <form
+        method="POST"
+        action="configurar_limpieza.php"
+        class="formulario-limpieza"
+    >
+        <input
+            type="hidden"
+            name="csrf_token"
+            value="<?= escapar($_SESSION['csrf_masivas']); ?>"
+        >
+
+        <label class="opcion-limpieza">
+            <input
+                type="checkbox"
+                name="limpieza_automatica"
+                value="1"
+                <?= (int) $configuracionLimpieza['limpieza_automatica'] === 1 ? 'checked' : ''; ?>
+            >
+            Activar eliminación automática
+        </label>
+
+        <div class="campo-retencion">
+            <label for="dias_retencion">Conservar durante</label>
+            <input
+                type="number"
+                id="dias_retencion"
+                name="dias_retencion"
+                min="1"
+                max="3650"
+                value="<?= (int) $configuracionLimpieza['dias_retencion']; ?>"
+                required
+            >
+        </div>
+
+        <span class="nota-eliminar">días</span>
+
+        <button type="submit" class="btn">
+            Guardar configuración
+        </button>
+    </form>
+
+</section>
+
+<div class="card">
+
+<h2>Pedidos registrados</h2>
 
 <form method="GET" class="filtros">
 
@@ -217,7 +406,22 @@ pedidos encontrados.
     Cancelar pendientes
 </button>
 
+<button
+    type="submit"
+    name="accion"
+    value="eliminar"
+    class="btn btn-rojo"
+    formaction="eliminar_masivo.php"
+    data-confirm-message="¿Eliminar permanentemente los {cantidad} pedidos seleccionados? Esta acción no se puede deshacer."
+>
+    Eliminar seleccionados
+</button>
+
 </div>
+
+<p class="nota-eliminar">
+    Solo se permiten borrar pedidos entregados o cancelados de cuentas cerradas.
+</p>
 
 <p id="contadorSeleccion" aria-live="polite">
 0 registros seleccionados
@@ -312,7 +516,7 @@ $<?= number_format((float) $pedido['total'], 2); ?>
 
 </div>
 
-<script src="/smartmenu_qr/assets/js/seleccion_masiva.js"></script>
+<script src="/smartmenu_qr/assets/js/seleccion_masiva.js?v=2"></script>
 
 </body>
 </html>

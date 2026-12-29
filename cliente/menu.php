@@ -149,6 +149,8 @@ foreach ($productos as $producto) {
     $categorias[$idCategoria]['productos'][] = $producto;
 }
 
+$categoriaInicialId = array_key_first($categorias);
+
 /*
 |--------------------------------------------------------------------------
 | CONTADOR DEL CARRITO
@@ -224,7 +226,7 @@ Menú | <?= escapar($mesa['restaurante']); ?>
 
 <link
     rel="stylesheet"
-    href="/smartmenu_qr/assets/css/menu.css"
+    href="/smartmenu_qr/assets/css/menu.css?v=2"
 >
 
 <style>
@@ -366,9 +368,38 @@ Menú | <?= escapar($mesa['restaurante']); ?>
 
     <?php else: ?>
 
-        <?php foreach ($categorias as $categoria): ?>
+        <nav
+            class="navegacion-categorias"
+            role="tablist"
+            aria-label="Categorías del menú"
+        >
+            <?php foreach ($categorias as $idCategoria => $categoria): ?>
+                <?php $categoriaActiva = (int) $idCategoria === (int) $categoriaInicialId; ?>
+                <button
+                    type="button"
+                    id="pestana-categoria-<?= (int) $idCategoria; ?>"
+                    class="pestana-categoria"
+                    role="tab"
+                    aria-controls="categoria-<?= (int) $idCategoria; ?>"
+                    aria-selected="<?= $categoriaActiva ? 'true' : 'false'; ?>"
+                    tabindex="<?= $categoriaActiva ? '0' : '-1'; ?>"
+                >
+                    <span aria-hidden="true"><?= iconoCategoria($categoria['nombre']); ?></span>
+                    <?= escapar($categoria['nombre']); ?>
+                </button>
+            <?php endforeach; ?>
+        </nav>
 
-            <section class="categoria">
+        <?php foreach ($categorias as $idCategoria => $categoria): ?>
+            <?php $categoriaActiva = (int) $idCategoria === (int) $categoriaInicialId; ?>
+
+            <section
+                class="categoria"
+                id="categoria-<?= (int) $idCategoria; ?>"
+                role="tabpanel"
+                aria-labelledby="pestana-categoria-<?= (int) $idCategoria; ?>"
+                <?= $categoriaActiva ? '' : 'hidden'; ?>
+            >
 
                 <h3 class="nombre-categoria">
 
@@ -562,6 +593,61 @@ Menú | <?= escapar($mesa['restaurante']); ?>
 </footer>
 
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+
+    const pestañas = Array.from(
+        document.querySelectorAll('.pestana-categoria')
+    );
+
+    function seleccionarCategoria(pestaña, moverFoco) {
+
+        pestañas.forEach(function (elemento) {
+
+            const activa = elemento === pestaña;
+            const panel = document.getElementById(
+                elemento.getAttribute('aria-controls')
+            );
+
+            elemento.setAttribute('aria-selected', String(activa));
+            elemento.setAttribute('tabindex', activa ? '0' : '-1');
+            panel.hidden = !activa;
+        });
+
+        if (moverFoco) {
+            pestaña.focus();
+        }
+    }
+
+    pestañas.forEach(function (pestaña, indice) {
+
+        pestaña.addEventListener('click', function () {
+            seleccionarCategoria(pestaña, false);
+        });
+
+        pestaña.addEventListener('keydown', function (evento) {
+
+            let nuevoIndice = indice;
+
+            if (evento.key === 'ArrowRight') {
+                nuevoIndice = (indice + 1) % pestañas.length;
+            } else if (evento.key === 'ArrowLeft') {
+                nuevoIndice = (indice - 1 + pestañas.length) % pestañas.length;
+            } else if (evento.key === 'Home') {
+                nuevoIndice = 0;
+            } else if (evento.key === 'End') {
+                nuevoIndice = pestañas.length - 1;
+            } else {
+                return;
+            }
+
+            evento.preventDefault();
+            seleccionarCategoria(pestañas[nuevoIndice], true);
+        });
+    });
+});
+</script>
 
 </body>
 
