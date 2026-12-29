@@ -1,402 +1,341 @@
+
 <?php
 
 require_once __DIR__ . '/../../config/auth.php';
 require_once __DIR__ . '/../../config/database.php';
 
+// Solo permitir solicitudes POST
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    exit('Método no permitido.');
+    header('Location: index.php');
+    exit;
 }
 
-$idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
+// Datos de sesión
+$usuario = $_SESSION['usuario'];
+$id_restaurante = (int)($usuario['id_restaurante'] ?? 0);
+$id_usuario = isset($usuario['id_usuario'])
+    ? (int)$usuario['id_usuario']
+    : null;
 
-$idDetalle = filter_input(
-    INPUT_POST,
-    'id_detalle',
-    FILTER_VALIDATE_INT
-);
-
+$id_detalle = filter_input(INPUT_POST, 'id_detalle', FILTER_VALIDATE_INT);
 $csrf = $_POST['csrf_token'] ?? '';
-$csrfSesion = $_SESSION['csrf_pedidos'] ?? '';
+
+function regresarPedido($id_pedido, $mensaje)
+{
+    $_SESSION['mensaje_pedidos'] = $mensaje;
+
+    header('Location: ver.php?id=' . (int)$id_pedido);
+    exit;
+}
+
+// Validaciones iniciales
+if (!$id_detalle || $id_restaurante <= 0) {
+    $_SESSION['mensaje_pedidos'] = 'Datos de cancelación inválidos.';
+    header('Location: index.php');
+    exit;
+}
 
 if (
-    !$idDetalle ||
-    !is_string($csrf) ||
-    !is_string($csrfSesion) ||
-    $csrf === '' ||
-    $csrfSesion === '' ||
-    !hash_equals($csrfSesion, $csrf)
+    empty($_SESSION['csrf_pedidos']) ||
+    !hash_equals($_SESSION['csrf_pedidos'], $csrf)
 ) {
-    http_response_code(403);
-    exit('Solicitud no autorizada.');
+    $_SESSION['mensaje_pedidos'] = 'La solicitud no es válida. Intenta nuevamente.';
+    header('Location: index.php');
+    exit;
 }
-
-$idPedido = 0;
 
 try {
 
     $pdo->beginTransaction();
 
     /*
-    |--------------------------------------------------------------------------
-    | LOCALIZAR PEDIDO Y BLOQUEAR CUENTA
-    |--------------------------------------------------------------------------
-    */
+     * 1. Obtener y bloquear el detalle, pedido y cuenta.
+     * También verificamos que pertenezcan al restaurante.
+     */
 
-    $stmt = $pdo->prepare("
+    $sql = "
         SELECT
-            p.id_pedido,
+            dp.id_detalle,
+            dp.id_pedido,
+            dp.id_producto,
+            dp.nombre_producto,
+            dp.cantidad,
+            dp.precio_unitario,
+            dp.estado AS estado_detalle,
+
             p.id_cuenta,
             p.estado AS estado_pedido,
+            p.total AS total_pedido,
+
             c.estado AS estado_cuenta,
             c.total AS total_cuenta
-        FROM pedidos p
+
+        FROM detalle_pedido dp
+
+        INNER JOIN pedidos p
+            ON dp.id_pedido = p.id_pedido
+
         INNER JOIN cuentas c
             ON p.id_cuenta = c.id_cuenta
+
         INNER JOIN mesas m
             ON c.id_mesa = m.id_mesa
-        INNER JOIN detalle_pedido d
-            ON d.id_pedido = p.id_pedido
-        WHERE d.id_detalle = ?
+
+        WHERE dp.id_detalle = ?
           AND m.id_restaurante = ?
-        LIMIT 1
-    ");
 
-    $stmt->execute([$idDetalle, $idRestaurante]);
-
-    $pedido = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$pedido) {
-        throw new RuntimeException('Producto no encontrado.');
-    }
-
-    $idPedido = (int) $pedido['id_pedido'];
-    $idCuenta = (int) $pedido['id_cuenta'];
-
-    $stmt = $pdo->prepare("
-        SELECT id_cuenta, total, estado
-        FROM cuentas
-        WHERE id_cuenta = ?
         FOR UPDATE
-    ");
+    ";
 
-    $stmt->execute([$idCuenta]);
-
-    $cuenta = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$cuenta || $cuenta['estado'] !== 'abierta') {
-        throw new RuntimeException(
-            'Solo se pueden cancelar productos de cuentas abiertas.'
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | BLOQUEAR PEDIDO
-    |--------------------------------------------------------------------------
-    */
-
-    $stmt = $pdo->prepare("
-        SELECT id_pedido, total, estado
-        FROM pedidos
-        WHERE id_pedido = ?
-        FOR UPDATE
-    ");
-
-    $stmt->execute([$idPedido]);
-
-    $pedidoActual = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$pedidoActual || $pedidoActual['estado'] !== 'pendiente') {
-        throw new RuntimeException(
-            'Solo se pueden cancelar productos de pedidos pendientes.'
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | BLOQUEAR DETALLE
-    |--------------------------------------------------------------------------
-    */
-
-    $stmt = $pdo->prepare("
-        SELECT
-            id_detalle,
-            id_producto,
-            cantidad,
-            precio_unitario,
-            estado
-        FROM detalle_pedido
-        WHERE id_detalle = ?
-          AND id_pedido = ?
-        FOR UPDATE
-    ");
-
-    $stmt->execute([$idDetalle, $idPedido]);
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute([$id_detalle, $id_restaurante]);
 
     $detalle = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$detalle || $detalle['estado'] !== 'activo') {
-        throw new RuntimeException(
-            'Este producto ya fue cancelado o no está disponible.'
+    if (!$detalle) {
+        throw new Exception('No se encontró el producto o no pertenece a tu restaurante.');
+    }
+
+    $id_pedido = (int)$detalle['id_pedido'];
+    $id_cuenta = (int)$detalle['id_cuenta'];
+    $id_producto = (int)$detalle['id_producto'];
+    $cantidad = (int)$detalle['cantidad'];
+
+    // 2. Verificar estados
+
+    if ($detalle['estado_detalle'] !== 'activo') {
+        throw new Exception('Este producto ya fue cancelado.');
+    }
+
+    if ($detalle['estado_pedido'] !== 'pendiente') {
+        throw new Exception('Solo se pueden cancelar productos de pedidos pendientes.');
+    }
+
+    if ($detalle['estado_cuenta'] !== 'abierta') {
+        throw new Exception('La cuenta ya no está abierta.');
+    }
+
+    // 3. Calcular importe de cancelación
+
+    $importe = round(
+        (float)$detalle['precio_unitario'] * $cantidad,
+        2
+    );
+
+    $nuevo_total_pedido = round(
+        (float)$detalle['total_pedido'] - $importe,
+        2
+    );
+
+    $nuevo_total_cuenta = round(
+        (float)$detalle['total_cuenta'] - $importe,
+        2
+    );
+
+    if ($nuevo_total_pedido < -0.001 || $nuevo_total_cuenta < -0.001) {
+        throw new Exception('Los totales no permiten realizar esta cancelación.');
+    }
+
+    // Evitar pequeños negativos por precisión decimal
+    $nuevo_total_pedido = max(0, $nuevo_total_pedido);
+    $nuevo_total_cuenta = max(0, $nuevo_total_cuenta);
+
+    // 4. Comprobar pagos completados aplicados a la cuenta
+
+    $sqlPagos = "
+        SELECT COALESCE(SUM(ap.monto_aplicado), 0)
+        FROM aplicaciones_pago ap
+
+        INNER JOIN pagos pa
+            ON ap.id_pago = pa.id_pago
+
+        WHERE ap.id_cuenta = ?
+          AND pa.estado = 'completado'
+    ";
+
+    $stmtPagos = $pdo->prepare($sqlPagos);
+    $stmtPagos->execute([$id_cuenta]);
+
+    $total_pagado = (float)$stmtPagos->fetchColumn();
+
+    if ($nuevo_total_cuenta + 0.001 < $total_pagado) {
+        throw new Exception(
+            'No se puede cancelar este producto porque el importe ya pagado supera el nuevo total de la cuenta.'
         );
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | CALCULAR IMPORTE
-    |--------------------------------------------------------------------------
-    */
+    // 5. Revisar si existe un movimiento de venta
 
-    $cantidad = (int) $detalle['cantidad'];
-
-    $importeCentavos = (int) round(
-        (float) $detalle['precio_unitario'] * 100
-    ) * $cantidad;
-
-    $importe = number_format(
-        $importeCentavos / 100,
-        2,
-        '.',
-        ''
-    );
-
-    $totalPedidoCentavos = (int) round(
-        (float) $pedidoActual['total'] * 100
-    );
-
-    $totalCuentaCentavos = (int) round(
-        (float) $cuenta['total'] * 100
-    );
-
-    if (
-        $cantidad <= 0 ||
-        $importeCentavos <= 0 ||
-        $importeCentavos > $totalPedidoCentavos ||
-        $importeCentavos > $totalCuentaCentavos
-    ) {
-        throw new RuntimeException(
-            'El importe de cancelación no es válido.'
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | COMPROBAR PAGOS EXISTENTES
-    |--------------------------------------------------------------------------
-    */
-
-    $stmt = $pdo->prepare("
-        SELECT COALESCE(SUM(a.monto_aplicado), 0)
-        FROM aplicaciones_pago a
-        INNER JOIN pagos pg
-            ON a.id_pago = pg.id_pago
-        WHERE a.id_cuenta = ?
-          AND pg.estado = 'completado'
-    ");
-
-    $stmt->execute([$idCuenta]);
-
-    $pagadoCentavos = (int) round(
-        (float) $stmt->fetchColumn() * 100
-    );
-
-    if ($totalCuentaCentavos - $importeCentavos < $pagadoCentavos) {
-        throw new RuntimeException(
-            'La cancelación requiere revisar los pagos existentes.'
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | CANCELAR PRODUCTO
-    |--------------------------------------------------------------------------
-    */
-
-    $stmt = $pdo->prepare("
-        UPDATE detalle_pedido
-        SET estado = 'cancelado'
+    $sqlVenta = "
+        SELECT id_movimiento, cantidad
+        FROM movimientos_inventario
         WHERE id_detalle = ?
-          AND estado = 'activo'
-    ");
+          AND tipo_movimiento = 'venta'
+        FOR UPDATE
+    ";
 
-    $stmt->execute([$idDetalle]);
+    $stmtVenta = $pdo->prepare($sqlVenta);
+    $stmtVenta->execute([$id_detalle]);
 
-    if ($stmt->rowCount() !== 1) {
-        throw new RuntimeException(
-            'No se pudo cancelar el producto.'
-        );
-    }
+    $venta = $stmtVenta->fetch(PDO::FETCH_ASSOC);
 
-    /*
-    |--------------------------------------------------------------------------
-    | AJUSTAR TOTALES
-    |--------------------------------------------------------------------------
-    */
+    // 6. Si existe venta, devolver existencias
 
-    $stmt = $pdo->prepare("
-        UPDATE pedidos
-        SET total = total - ?
-        WHERE id_pedido = ?
-          AND total >= ?
-    ");
+    if ($venta) {
 
-    $stmt->execute([$importe, $idPedido, $importe]);
+        $cantidad_devolver = (int)$venta['cantidad'];
 
-    if ($stmt->rowCount() !== 1) {
-        throw new RuntimeException(
-            'No se pudo actualizar el total del pedido.'
-        );
-    }
+        if ($cantidad_devolver <= 0) {
+            throw new Exception('La cantidad del movimiento de venta no es válida.');
+        }
 
-    $stmt = $pdo->prepare("
-        UPDATE cuentas
-        SET total = total - ?
-        WHERE id_cuenta = ?
-          AND estado = 'abierta'
-          AND total >= ?
-    ");
-
-    $stmt->execute([$importe, $idCuenta, $importe]);
-
-    if ($stmt->rowCount() !== 1) {
-        throw new RuntimeException(
-            'No se pudo actualizar el total de la cuenta.'
-        );
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | DEVOLVER INVENTARIO
-    |--------------------------------------------------------------------------
-    */
-
-    $idProducto = (int) $detalle['id_producto'];
-
-    if ($idProducto > 0) {
-
-        $stmt = $pdo->prepare("
-            SELECT
-                id_producto,
-                controlar_stock,
-                stock_actual
+        // Bloquear producto
+        $stmtProducto = $pdo->prepare("
+            SELECT stock_actual
             FROM productos
             WHERE id_producto = ?
               AND id_restaurante = ?
             FOR UPDATE
         ");
 
-        $stmt->execute([$idProducto, $idRestaurante]);
+        $stmtProducto->execute([$id_producto, $id_restaurante]);
 
-        $producto = $stmt->fetch(PDO::FETCH_ASSOC);
+        $producto = $stmtProducto->fetch(PDO::FETCH_ASSOC);
 
-        if (
-            $producto &&
-            (int) $producto['controlar_stock'] === 1
-        ) {
-
-            // Comprobar que existió una salida por venta
-            $stmt = $pdo->prepare("
-                SELECT COUNT(*)
-                FROM movimientos_inventario
-                WHERE id_detalle = ?
-                  AND tipo_movimiento = 'venta'
-            ");
-
-            $stmt->execute([$idDetalle]);
-
-            $ventaRegistrada = (int) $stmt->fetchColumn() > 0;
-
-            if ($ventaRegistrada) {
-
-                $stmt = $pdo->prepare("
-                    SELECT COUNT(*)
-                    FROM movimientos_inventario
-                    WHERE id_detalle = ?
-                      AND tipo_movimiento = 'devolucion'
-                ");
-
-                $stmt->execute([$idDetalle]);
-
-                if ((int) $stmt->fetchColumn() === 0) {
-
-                    $stockAnterior = (int) $producto['stock_actual'];
-                    $stockNuevo = $stockAnterior + $cantidad;
-
-                    $stmt = $pdo->prepare("
-                        UPDATE productos
-                        SET stock_actual = stock_actual + ?
-                        WHERE id_producto = ?
-                          AND id_restaurante = ?
-                    ");
-
-                    $stmt->execute([
-                        $cantidad,
-                        $idProducto,
-                        $idRestaurante
-                    ]);
-
-                    $stmt = $pdo->prepare("
-                        INSERT INTO movimientos_inventario
-                        (
-                            id_producto,
-                            id_usuario,
-                            id_detalle,
-                            tipo_movimiento,
-                            cantidad,
-                            existencia_anterior,
-                            existencia_nueva,
-                            motivo
-                        )
-                        VALUES
-                        (
-                            ?, NULL, ?, 'devolucion', ?, ?, ?, ?
-                        )
-                    ");
-
-                    $stmt->execute([
-                        $idProducto,
-                        $idDetalle,
-                        $cantidad,
-                        $stockAnterior,
-                        $stockNuevo,
-                        'Cancelación de producto del pedido #' . $idPedido
-                    ]);
-                }
-            }
+        if (!$producto) {
+            throw new Exception('No se encontró el producto en el inventario.');
         }
+
+        // Verificar que no exista una devolución anterior
+        $stmtDevolucion = $pdo->prepare("
+            SELECT id_movimiento
+            FROM movimientos_inventario
+            WHERE id_detalle = ?
+              AND tipo_movimiento = 'devolucion'
+            FOR UPDATE
+        ");
+
+        $stmtDevolucion->execute([$id_detalle]);
+
+        if ($stmtDevolucion->fetch()) {
+            throw new Exception('Este producto ya tiene una devolución registrada.');
+        }
+
+        $stock_anterior = (int)$producto['stock_actual'];
+        $stock_nuevo = $stock_anterior + $cantidad_devolver;
+
+        // Actualizar inventario
+        $stmtActualizarStock = $pdo->prepare("
+            UPDATE productos
+            SET stock_actual = ?
+            WHERE id_producto = ?
+              AND id_restaurante = ?
+        ");
+
+        $stmtActualizarStock->execute([
+            $stock_nuevo,
+            $id_producto,
+            $id_restaurante
+        ]);
+
+        // Registrar devolución
+        $stmtMovimiento = $pdo->prepare("
+            INSERT INTO movimientos_inventario (
+                id_producto,
+                id_usuario,
+                id_detalle,
+                tipo_movimiento,
+                cantidad,
+                existencia_anterior,
+                existencia_nueva,
+                motivo
+            ) VALUES (?, ?, ?, 'devolucion', ?, ?, ?, ?)
+        ");
+
+        $stmtMovimiento->execute([
+            $id_producto,
+            $id_usuario ?: null,
+            $id_detalle,
+            $cantidad_devolver,
+            $stock_anterior,
+            $stock_nuevo,
+            'Cancelación individual de producto del pedido'
+        ]);
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | COMPROBAR SI QUEDAN PRODUCTOS ACTIVOS
-    |--------------------------------------------------------------------------
-    */
+    // 7. Actualizar total del pedido
 
-    $stmt = $pdo->prepare("
+    $stmtActualizarPedido = $pdo->prepare("
+        UPDATE pedidos
+        SET total = ?
+        WHERE id_pedido = ?
+    ");
+
+    $stmtActualizarPedido->execute([
+        $nuevo_total_pedido,
+        $id_pedido
+    ]);
+
+    // 8. Actualizar total de la cuenta
+
+    $stmtActualizarCuenta = $pdo->prepare("
+        UPDATE cuentas
+        SET total = ?
+        WHERE id_cuenta = ?
+    ");
+
+    $stmtActualizarCuenta->execute([
+        $nuevo_total_cuenta,
+        $id_cuenta
+    ]);
+
+    // 9. Marcar detalle como cancelado
+
+    $stmtCancelar = $pdo->prepare("
+        UPDATE detalle_pedido
+        SET estado = 'cancelado'
+        WHERE id_detalle = ?
+          AND estado = 'activo'
+    ");
+
+    $stmtCancelar->execute([$id_detalle]);
+
+    if ($stmtCancelar->rowCount() !== 1) {
+        throw new Exception('No fue posible cancelar el producto.');
+    }
+
+    // 10. Verificar si quedan productos activos
+
+    $stmtActivos = $pdo->prepare("
         SELECT COUNT(*)
         FROM detalle_pedido
         WHERE id_pedido = ?
           AND estado = 'activo'
     ");
 
-    $stmt->execute([$idPedido]);
+    $stmtActivos->execute([$id_pedido]);
 
-    if ((int) $stmt->fetchColumn() === 0) {
+    $productos_activos = (int)$stmtActivos->fetchColumn();
 
-        $stmt = $pdo->prepare("
+    if ($productos_activos === 0) {
+
+        $stmtCancelarPedido = $pdo->prepare("
             UPDATE pedidos
             SET estado = 'cancelado'
             WHERE id_pedido = ?
         ");
 
-        $stmt->execute([$idPedido]);
+        $stmtCancelarPedido->execute([$id_pedido]);
     }
+
+    // 11. Confirmar todos los cambios
 
     $pdo->commit();
 
-    $_SESSION['mensaje_pedidos'] =
-        'Producto cancelado y totales actualizados correctamente.';
+    regresarPedido(
+        $id_pedido,
+        'Producto cancelado correctamente. Se actualizaron los totales y el inventario cuando correspondía.'
+    );
 
 } catch (Throwable $e) {
 
@@ -404,16 +343,14 @@ try {
         $pdo->rollBack();
     }
 
-    error_log(
-        'SmartMenu QR - Cancelar detalle: ' . $e->getMessage()
-    );
+    if (isset($id_pedido) && $id_pedido > 0) {
+        regresarPedido(
+            $id_pedido,
+            'No se pudo cancelar el producto: ' . $e->getMessage()
+        );
+    }
 
-    $_SESSION['mensaje_pedidos'] =
-        'No se pudo cancelar el producto. Comprueba que el pedido esté pendiente y la cuenta abierta.';
+    $_SESSION['mensaje_pedidos'] = 'Ocurrió un error al procesar la cancelación.';
+    header('Location: index.php');
+    exit;
 }
-
-header(
-    'Location: ver.php?id=' . $idPedido
-);
-
-exit;

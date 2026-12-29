@@ -1,3 +1,4 @@
+
 <?php
 
 require_once __DIR__ . '/../../config/auth.php';
@@ -36,6 +37,15 @@ if (!isset($_SESSION['csrf_pedidos'])) {
 
 /*
 |--------------------------------------------------------------------------
+| MENSAJES
+|--------------------------------------------------------------------------
+*/
+
+$mensajePedido = $_SESSION['mensaje_pedidos'] ?? '';
+unset($_SESSION['mensaje_pedidos']);
+
+/*
+|--------------------------------------------------------------------------
 | CONSULTAR PEDIDO
 |--------------------------------------------------------------------------
 */
@@ -55,7 +65,7 @@ $stmt = $pdo->prepare("
     INNER JOIN mesas m
         ON c.id_mesa = m.id_mesa
     WHERE p.id_pedido = ?
-    AND m.id_restaurante = ?
+      AND m.id_restaurante = ?
     LIMIT 1
 ");
 
@@ -79,6 +89,7 @@ if (!$pedido) {
 
 $stmt = $pdo->prepare("
     SELECT
+        id_detalle,
         nombre_producto,
         cantidad,
         precio_unitario,
@@ -191,6 +202,15 @@ a {
     margin-bottom: 20px;
 }
 
+.mensaje {
+    padding: 15px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+    background: #26332e;
+    color: var(--verde);
+    border: 1px solid #365343;
+}
+
 .pedido-resumen {
     display: flex;
     justify-content: space-between;
@@ -286,13 +306,19 @@ a {
 .producto {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 15px;
-    padding: 15px 0;
+    padding: 18px 0;
     border-bottom: 1px solid var(--borde);
 }
 
 .producto:last-child {
     border-bottom: none;
+}
+
+.producto-info {
+    flex: 1;
+    min-width: 0;
 }
 
 .producto-nombre {
@@ -308,6 +334,42 @@ a {
 .producto-subtotal {
     font-weight: 700;
     white-space: nowrap;
+}
+
+.producto-cancelado .producto-nombre,
+.producto-cancelado .producto-subtotal {
+    color: var(--secundario);
+    text-decoration: line-through;
+}
+
+.estado-producto {
+    display: inline-block;
+    font-size: 12px;
+    margin-top: 8px;
+    color: var(--verde);
+}
+
+.estado-producto.cancelado {
+    color: var(--rojo);
+}
+
+.formulario-cancelar {
+    margin-top: 12px;
+}
+
+.boton-cancelar {
+    padding: 9px 12px;
+    border: 1px solid #754348;
+    border-radius: 8px;
+    background: #392326;
+    color: #f1aaaa;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.boton-cancelar:hover {
+    background: #503035;
 }
 
 .total {
@@ -358,6 +420,11 @@ select:focus-visible {
     .formulario-estado button {
         width: 100%;
     }
+
+    .producto {
+        align-items: flex-start;
+    }
+
 }
 
 </style>
@@ -381,6 +448,14 @@ select:focus-visible {
     </p>
 
 </header>
+
+<?php if ($mensajePedido): ?>
+
+    <div class="mensaje" role="status">
+        <?= escapar($mensajePedido); ?>
+    </div>
+
+<?php endif; ?>
 
 <!-- RESUMEN -->
 
@@ -467,9 +542,16 @@ select:focus-visible {
 
         <?php foreach ($detalles as $detalle): ?>
 
-            <div class="producto">
+            <?php
+                $cancelado = $detalle['estado'] === 'cancelado';
 
-                <div>
+                $subtotal = (float) $detalle['cantidad']
+                    * (float) $detalle['precio_unitario'];
+            ?>
+
+            <div class="producto <?= $cancelado ? 'producto-cancelado' : ''; ?>">
+
+                <div class="producto-info">
 
                     <div class="producto-nombre">
                         <?= escapar($detalle['nombre_producto']); ?>
@@ -479,15 +561,60 @@ select:focus-visible {
                         Cantidad: <?= (int) $detalle['cantidad']; ?>
                     </div>
 
+                    <?php if ($cancelado): ?>
+
+                        <span class="estado-producto cancelado">
+                            Producto cancelado
+                        </span>
+
+                    <?php else: ?>
+
+                        <span class="estado-producto">
+                            Producto activo
+                        </span>
+
+                    <?php endif; ?>
+
+                    <?php if (
+                        $estadoActual === 'pendiente' &&
+                        !$cancelado
+                    ): ?>
+
+                        <form
+                            class="formulario-cancelar"
+                            method="POST"
+                            action="cancelar_detalle.php"
+                            onsubmit="return confirm('¿Estás seguro de cancelar este producto?');"
+                        >
+
+                            <input
+                                type="hidden"
+                                name="id_detalle"
+                                value="<?= (int) $detalle['id_detalle']; ?>"
+                            >
+
+                            <input
+                                type="hidden"
+                                name="csrf_token"
+                                value="<?= escapar($_SESSION['csrf_pedidos']); ?>"
+                            >
+
+                            <button
+                                type="submit"
+                                class="boton-cancelar"
+                            >
+                                Cancelar producto
+                            </button>
+
+                        </form>
+
+                    <?php endif; ?>
+
                 </div>
 
                 <div class="producto-subtotal">
 
-                    $<?= number_format(
-                        $detalle['cantidad'] *
-                        $detalle['precio_unitario'],
-                        2
-                    ); ?>
+                    $<?= number_format($subtotal, 2); ?>
 
                 </div>
 
@@ -528,5 +655,4 @@ select:focus-visible {
 </div>
 
 </body>
-
 </html>
