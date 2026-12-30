@@ -381,76 +381,78 @@ try {
         // Relacionar producto con su detalle
         $idsDetalles[$idProducto] = $idDetalle;
     }
-    
-        /*
+
+     /*
     |--------------------------------------------------------------------------
     | 9.1 DESCONTAR Y REGISTRAR INVENTARIO
     |--------------------------------------------------------------------------
     */
 
-    $stmtDescontarStock = $pdo-*prepare("
-        UPDATE productos*        SET stock_actual = stock_a*tual - ?
-        WHERE id_producto*= ?
-          AND id_restaurante =*?
-          AND controlar_stock = *
+    $stmtDescontarStock = $pdo->prepare("
+        UPDATE productos
+        SET stock_actual = stock_actual - ?
+        WHERE id_producto = ?
+          AND id_restaurante = ?
+          AND controlar_stock = 1
           AND stock_actual >= ?
- *  ");
-
-    $stmtMovimiento = $pdo-*prepare("
-        INSERT INTO movi*ientos_inventario
-        (
-      *     id_producto,
-            id_u*uario,
-            id_detalle,
-   *        tipo_movimiento,
-         *  cantidad,
-            existencia*anterior,
-            existencia_n*eva,
-            motivo
-        )
-*       VALUES
-        (
-          * ?, NULL, ?, 'venta', ?, ?, ?, ?
- *      )
     ");
 
-    foreach ($pro*uctos as $producto) {
+    $stmtMovimiento = $pdo->prepare("
+        INSERT INTO movimientos_inventario
+        (
+            id_producto,
+            id_usuario,
+            id_detalle,
+            tipo_movimiento,
+            cantidad,
+            existencia_anterior,
+            existencia_nueva,
+            motivo
+        )
+        VALUES
+        (
+            ?, NULL, ?, 'venta', ?, ?, ?, ?
+        )
+    ");
 
-        $id*roducto = (int) $producto['id_producto'];
-        $cantidad = (int) $*arrito[$idProducto];
+    foreach ($productos as $producto) {
 
-        if (*int) $producto['controlar_stock'] *== 1) {
+        $idProducto = (int) $producto['id_producto'];
+        $cantidad = (int) $carrito[$idProducto];
+
+        if ((int) $producto['controlar_stock'] !== 1) {
             continue;
-    *   }
+        }
 
-        // Stock obtenido me*iante SELECT ... FOR UPDATE
-      * $stockAnterior = (int) $producto['stock_actual'];
+        // Stock obtenido mediante SELECT ... FOR UPDATE
+        $stockAnterior = (int) $producto['stock_actual'];
 
-        if ($stoc*Anterior < $cantidad) {
-          * throw new RuntimeException(
-     *          'Existencias insuficient*s de ' .
-                $producto*'nombre']
+        if ($stockAnterior < $cantidad) {
+            throw new RuntimeException(
+                'Existencias insuficientes de ' .
+                $producto['nombre']
             );
-        }*
-        $stockNuevo = $stockAnter*or - $cantidad;
+        }
 
-        // Descon*ar existencias
-        $stmtDescon*arStock->execute([
+        $stockNuevo = $stockAnterior - $cantidad;
+
+        // Descontar existencias
+        $stmtDescontarStock->execute([
             $cantidad,
             $idProducto,
             (int) $mesa['id_restaurante'],
             $cantidad
-       *]);
+        ]);
 
-        if ($stmtDescontarSto*k->rowCount() !== 1) {
-           *throw new RuntimeException(
-      *         'No se pudo descontar el *nventario de ' .
-                $*roducto['nombre']
+        if ($stmtDescontarStock->rowCount() !== 1) {
+            throw new RuntimeException(
+                'No se pudo descontar el inventario de ' .
+                $producto['nombre']
             );
- *      }
+        }
 
-        // Registrar movi*iento
-        $stmtMovimiento->exe*ute([
+        // Registrar movimiento
+        $stmtMovimiento->execute([
             $idProducto,
             $idsDetalles[$idProducto],
             $cantidad,
@@ -458,7 +460,7 @@ try {
             $stockNuevo,
             'Venta del pedido ' . $codigoPedido
         ]);
-   *}
+    }
 
     /*
     |--------------------------------------------------------------------------

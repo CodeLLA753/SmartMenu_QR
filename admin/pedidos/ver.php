@@ -1,4 +1,3 @@
-
 <?php
 
 require_once __DIR__ . '/../../config/auth.php';
@@ -125,7 +124,6 @@ $hora = date(
 );
 
 ?>
-
 <!DOCTYPE html>
 <html lang="es">
 
@@ -209,6 +207,12 @@ a {
     background: #26332e;
     color: var(--verde);
     border: 1px solid #365343;
+}
+
+.mensaje-error {
+    background: #392326;
+    color: var(--rojo);
+    border: 1px solid #754348;
 }
 
 .pedido-resumen {
@@ -451,7 +455,9 @@ select:focus-visible {
 
 <?php if ($mensajePedido): ?>
 
-    <div class="mensaje" role="status">
+    <?php $esError = str_starts_with($mensajePedido, 'No se pudo') || str_starts_with($mensajePedido, 'La solicitud'); ?>
+
+    <div class="mensaje <?= $esError ? 'mensaje-error' : ''; ?>" role="status">
         <?= escapar($mensajePedido); ?>
     </div>
 
@@ -481,6 +487,8 @@ select:focus-visible {
 
 <!-- ACTUALIZAR ESTADO -->
 
+<?php if ($estadoActual !== 'cancelado'): ?>
+
 <section class="tarjeta">
 
     <h2 class="actualizar-titulo">
@@ -509,6 +517,8 @@ select:focus-visible {
 
             <?php foreach ($estados as $valor => $etiqueta): ?>
 
+                <?php if ($valor === 'cancelado') continue; ?>
+
                 <option
                     value="<?= escapar($valor); ?>"
                     <?= $estadoActual === $valor ? 'selected' : ''; ?>
@@ -527,6 +537,8 @@ select:focus-visible {
     </form>
 
 </section>
+
+<?php endif; ?>
 
 <!-- PRODUCTOS -->
 
@@ -573,18 +585,11 @@ select:focus-visible {
                             Producto activo
                         </span>
 
-                    <?php endif; ?>
-
-                    <?php if (
-                        $estadoActual === 'pendiente' &&
-                        !$cancelado
-                    ): ?>
-
                         <form
                             class="formulario-cancelar"
                             method="POST"
                             action="cancelar_detalle.php"
-                            onsubmit="return confirm('¿Estás seguro de cancelar este producto?');"
+                            onsubmit="return confirm('¿Seguro que deseas cancelar este producto del pedido?');"
                         >
 
                             <input
@@ -600,8 +605,8 @@ select:focus-visible {
                             >
 
                             <button
-                                type="submit"
                                 class="boton-cancelar"
+                                type="submit"
                             >
                                 Cancelar producto
                             </button>
@@ -613,46 +618,38 @@ select:focus-visible {
                 </div>
 
                 <div class="producto-subtotal">
-
                     $<?= number_format($subtotal, 2); ?>
-
                 </div>
 
             </div>
 
         <?php endforeach; ?>
 
+        <div class="total">
+            <span>Total</span>
+            <strong>$<?= number_format((float) $pedido['total'], 2); ?></strong>
+        </div>
+
     <?php endif; ?>
 
-    <div class="total">
-
-        <span>Total</span>
-
-        <strong>
-            $<?= number_format((float) $pedido['total'], 2); ?>
-        </strong>
-
-    </div>
-
 </section>
-
-<!-- INSTRUCCIONES -->
 
 <?php if (!empty($pedido['instrucciones'])): ?>
 
-<section class="tarjeta">
+    <section class="tarjeta">
 
-    <h2>Indicaciones del cliente</h2>
+        <h2>Indicaciones del cliente</h2>
 
-    <p class="instrucciones">
-        <?= nl2br(escapar($pedido['instrucciones'])); ?>
-    </p>
+        <p class="instrucciones">
+            <?= nl2br(escapar($pedido['instrucciones'])); ?>
+        </p>
 
-</section>
+    </section>
 
 <?php endif; ?>
 
 </div>
 
 </body>
+
 </html>
