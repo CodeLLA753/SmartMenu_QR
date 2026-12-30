@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/consumo_helper.php';
 
 function escapar($valor): string
 {
@@ -25,11 +26,30 @@ function consultarNumero(
 
 $usuario = $_SESSION['usuario'];
 $idRestaurante = (int) $usuario['id_restaurante'];
+$periodosConsumo = [
+    'hoy' => 'Hoy',
+    'semana' => 'Esta semana',
+    'mes' => 'Este mes',
+    'historico' => 'Histórico (Todo)'
+];
+$periodoConsumo = validarPeriodoConsumo($_GET['periodo'] ?? 'hoy');
+
+if (
+    !isset($_SESSION['csrf_corte_consumo']) ||
+    !is_string($_SESSION['csrf_corte_consumo']) ||
+    $_SESSION['csrf_corte_consumo'] === ''
+) {
+    $_SESSION['csrf_corte_consumo'] = bin2hex(random_bytes(32));
+}
+
+$csrfCorteConsumo = $_SESSION['csrf_corte_consumo'];
+$mensajeCorteConsumo = $_SESSION['mensaje_corte_consumo'] ?? '';
+unset($_SESSION['mensaje_corte_consumo']);
 
 /* RESTAURANTE */
 
 $stmt = $pdo->prepare("
-    SELECT nombre
+    SELECT nombre, fecha_ultimo_corte
     FROM restaurantes
     WHERE id_restaurante = ?
     LIMIT 1
@@ -37,7 +57,15 @@ $stmt = $pdo->prepare("
 
 $stmt->execute([$idRestaurante]);
 
-$nombreRestaurante = $stmt->fetchColumn() ?: 'SmartMenu QR';
+$restaurante = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+$nombreRestaurante = $restaurante['nombre'] ?? 'SmartMenu QR';
+$fechaUltimoCorte = $restaurante['fecha_ultimo_corte'] ?? null;
+$fechaUltimoCorteTimestamp = $fechaUltimoCorte
+    ? strtotime($fechaUltimoCorte)
+    : false;
+$textoUltimoCorte = $fechaUltimoCorteTimestamp !== false
+    ? date('d/m/Y H:i', $fechaUltimoCorteTimestamp)
+    : 'Sin cortes realizados';
 
 /* ESTADÍSTICAS */
 
@@ -108,16 +136,11 @@ $totalCuentas = consultarNumero(
     $idRestaurante
 );
 
-$stmt = $pdo->prepare("
-    SELECT COALESCE(SUM(c.total), 0)
-    FROM cuentas c
-    INNER JOIN mesas m ON c.id_mesa = m.id_mesa
-    WHERE m.id_restaurante = ?
-");
-
-$stmt->execute([$idRestaurante]);
-
-$totalConsumo = (float) $stmt->fetchColumn();
+$totalConsumo = consultarConsumoPeriodo(
+    $pdo,
+    $idRestaurante,
+    $periodoConsumo
+);
 
 /* NAVEGACIÓN */
 
@@ -139,8 +162,7 @@ $tarjetas = [
     ['titulo' => 'Pedidos pendientes', 'valor' => $totalPedidos, 'id' => 'totalPedidos', 'icono' => '▣', 'url' => 'pedidos/index.php'],
     ['titulo' => 'Solicitudes pendientes', 'valor' => $totalSolicitudes, 'id' => 'totalSolicitudes', 'icono' => '◎', 'url' => 'solicitudes/index.php'],
     ['titulo' => 'Notificaciones nuevas', 'valor' => $totalNotificaciones, 'id' => 'contadorNotificaciones', 'icono' => '◉', 'url' => 'notificaciones/index.php'],
-    ['titulo' => 'Cuentas abiertas', 'valor' => $totalCuentas, 'id' => 'totalCuentas', 'icono' => '◇', 'url' => 'cuentas/index.php'],
-    ['titulo' => 'Consumo acumulado', 'valor' => '$' . number_format($totalConsumo, 2), 'id' => 'totalConsumo', 'icono' => '$', 'url' => 'cuentas/index.php']
+    ['titulo' => 'Cuentas abiertas', 'valor' => $totalCuentas, 'id' => 'totalCuentas', 'icono' => '◇', 'url' => 'cuentas/index.php']
 ];
 
 ?>
@@ -367,6 +389,140 @@ button:focus-visible {
 
 .estadistica.destacada .estadistica-valor {
     color: var(--dorado);
+}
+
+.consumo-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 18px;
+    padding: 22px;
+    margin: -8px 0 28px;
+    background:
+        radial-gradient(ellipse at 100% 0, rgba(197, 157, 101, .08), transparent 48%),
+        var(--tarjeta);
+    border: 1px solid #725a3d;
+    border-radius: 16px;
+}
+
+.consumo-panel h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+}
+
+.consumo-valor {
+    color: var(--dorado);
+    font-size: clamp(28px, 5vw, 36px);
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.consumo-corte-info {
+    margin: 7px 0 0;
+    color: var(--secundario);
+    font-size: 12px;
+}
+
+.consumo-mensaje {
+    margin: 9px 0 0;
+    color: var(--verde);
+    font-size: 13px;
+}
+
+.consumo-controles {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.consumo-controles form {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.consumo-controles label {
+    display: grid;
+    gap: 5px;
+    color: var(--secundario);
+    font-size: 12px;
+}
+
+.consumo-controles select {
+    min-height: 43px;
+    padding: 9px 12px;
+    background: #272a2f;
+    color: var(--texto);
+    border: 1px solid var(--borde);
+    border-radius: 9px;
+    font: inherit;
+}
+
+.consumo-controles .boton-corte {
+    background: #4a292d;
+    color: #f1aaaa;
+    border-color: #704047;
+}
+
+.consumo-controles .boton-corte:hover {
+    background: #60343a;
+    color: #fff;
+}
+
+.dialogo-corte {
+    width: min(440px, calc(100% - 32px));
+    padding: 24px;
+    background: var(--tarjeta);
+    color: var(--texto);
+    border: 1px solid var(--borde);
+    border-radius: 16px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .45);
+}
+
+.dialogo-corte::backdrop {
+    background: rgba(0, 0, 0, .72);
+    backdrop-filter: blur(3px);
+}
+
+.dialogo-corte h2 {
+    margin: 0 0 9px;
+    font-size: 19px;
+}
+
+.dialogo-corte p {
+    margin: 0 0 17px;
+    color: var(--secundario);
+    font-size: 13px;
+}
+
+.confirmar-corte-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 20px;
+    color: var(--texto);
+    font-size: 13px;
+}
+
+.confirmar-corte-check input {
+    flex: 0 0 auto;
+    margin: 3px 0 0;
+    accent-color: var(--dorado);
+}
+
+.dialogo-corte-acciones {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 9px;
+}
+
+.dialogo-corte button:disabled {
+    opacity: .45;
+    cursor: not-allowed;
 }
 
 /* SECCIONES */
@@ -602,6 +758,15 @@ button:focus-visible {
     .estadisticas {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+
+    .consumo-panel {
+        grid-template-columns: 1fr;
+        align-items: start;
+    }
+
+    .consumo-controles {
+        justify-content: flex-start;
+    }
 }
 
 /* MÓVILES */
@@ -671,6 +836,34 @@ button:focus-visible {
     .estadisticas {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
+    }
+
+    .consumo-panel {
+        padding: 17px;
+    }
+
+    .consumo-controles {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .consumo-controles select,
+    .consumo-controles .boton {
+        width: 100%;
+    }
+
+    .consumo-controles form {
+        align-items: stretch;
+        flex-direction: column;
+        width: 100%;
+    }
+
+    .dialogo-corte-acciones {
+        flex-direction: column-reverse;
+    }
+
+    .dialogo-corte-acciones .boton {
+        width: 100%;
     }
 
     .estadistica {
@@ -860,6 +1053,126 @@ button:focus-visible {
 
         </section>
 
+        <section class="consumo-panel" aria-labelledby="consumoTitulo">
+
+            <div>
+                <h2 id="consumoTitulo">
+                    Consumo acumulado · <?= escapar($periodosConsumo[$periodoConsumo]); ?>
+                </h2>
+
+                <div
+                    class="consumo-valor"
+                    id="totalConsumo"
+                    aria-live="polite"
+                >
+                    $<?= number_format($totalConsumo, 2); ?>
+                </div>
+
+                <p class="consumo-corte-info" id="fechaUltimoCorte">
+                    Último corte de turno: <?= escapar($textoUltimoCorte); ?>
+                </p>
+
+                <?php if ($mensajeCorteConsumo !== ''): ?>
+                    <p class="consumo-mensaje" role="status">
+                        <?= escapar($mensajeCorteConsumo); ?>
+                    </p>
+                <?php endif; ?>
+            </div>
+
+            <div class="consumo-controles">
+                <form method="GET" action="dashboard.php">
+                    <label for="periodoConsumo">
+                        Período
+                        <select
+                            id="periodoConsumo"
+                            name="periodo"
+                        >
+                            <?php foreach ($periodosConsumo as $valor => $etiqueta): ?>
+                                <option
+                                    value="<?= escapar($valor); ?>"
+                                    <?= $periodoConsumo === $valor ? 'selected' : ''; ?>
+                                >
+                                    <?= escapar($etiqueta); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <button type="submit" class="boton boton-secundario">
+                        Aplicar período
+                    </button>
+                </form>
+
+                <form
+                    method="POST"
+                    action="corte_consumo.php"
+                    id="formCorteConsumo"
+                >
+                    <input
+                        type="hidden"
+                        name="csrf_token"
+                        value="<?= escapar($csrfCorteConsumo); ?>"
+                    >
+                    <input
+                        type="hidden"
+                        name="periodo"
+                        id="periodoCorteConsumo"
+                        value="<?= escapar($periodoConsumo); ?>"
+                    >
+                    <button
+                        type="button"
+                        class="boton boton-corte"
+                        id="abrirDialogoCorte"
+                    >
+                        Reiniciar contador / Corte de turno
+                    </button>
+
+                    <dialog
+                        class="dialogo-corte"
+                        id="dialogoCorteConsumo"
+                        aria-labelledby="tituloDialogoCorte"
+                        aria-describedby="descripcionDialogoCorte"
+                    >
+                        <h2 id="tituloDialogoCorte">Confirmar corte de turno</h2>
+                        <p id="descripcionDialogoCorte">
+                            El indicador empezará desde $0.00 a partir de este
+                            momento. No se borrará ni modificará ninguna venta,
+                            cuenta o pedido.
+                        </p>
+
+                        <label class="confirmar-corte-check">
+                            <input
+                                type="checkbox"
+                                name="confirmar_corte"
+                                id="confirmarCorteConsumo"
+                                value="1"
+                                required
+                            >
+                            Confirmo que quiero registrar el corte ahora.
+                        </label>
+
+                        <div class="dialogo-corte-acciones">
+                            <button
+                                type="button"
+                                class="boton boton-secundario"
+                                id="cancelarCorteConsumo"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="submit"
+                                class="boton boton-corte"
+                                id="confirmarCorteBoton"
+                                disabled
+                            >
+                                Confirmar corte
+                            </button>
+                        </div>
+                    </dialog>
+                </form>
+            </div>
+
+        </section>
+
         <!-- NOTIFICACIONES -->
 
         <section class="seccion">
@@ -956,7 +1269,7 @@ button:focus-visible {
 <!-- JAVASCRIPT EXISTENTE -->
 
 <script src="/smartmenu_qr/assets/js/notificaciones.js?v=4"></script>
-<script src="/smartmenu_qr/assets/js/estadisticas.js?v=2"></script>
+<script src="/smartmenu_qr/assets/js/estadisticas.js?v=3"></script>
 
 <!-- NAVEGACIÓN MÓVIL -->
 

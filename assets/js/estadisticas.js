@@ -11,7 +11,14 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
     const estado = document.getElementById('estadoEstadisticas');
-
+    const periodoConsumo = document.getElementById('periodoConsumo');
+    const periodoCorte = document.getElementById('periodoCorteConsumo');
+    const formularioCorte = document.getElementById('formCorteConsumo');
+    const abrirDialogoCorte = document.getElementById('abrirDialogoCorte');
+    const dialogoCorte = document.getElementById('dialogoCorteConsumo');
+    const confirmarCorte = document.getElementById('confirmarCorteConsumo');
+    const botonConfirmarCorte = document.getElementById('confirmarCorteBoton');
+    const cancelarCorte = document.getElementById('cancelarCorteConsumo');
     const url = '/smartmenu_qr/admin/estadisticas.php';
 
     let consultando = false;
@@ -31,7 +38,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
         try {
 
-            const respuesta = await fetch(url, {
+            const urlEstadisticas = new URL(url, window.location.origin);
+
+            if (periodoConsumo) {
+                urlEstadisticas.searchParams.set(
+                    'periodo',
+                    periodoConsumo.value
+                );
+            }
+
+            const respuesta = await fetch(urlEstadisticas, {
                 method: 'GET',
                 credentials: 'same-origin',
                 cache: 'no-store'
@@ -93,5 +109,65 @@ document.addEventListener('DOMContentLoaded', function () {
     actualizarEstadisticas();
 
     setInterval(actualizarEstadisticas, 5000);
+
+    if (periodoConsumo) {
+        periodoConsumo.addEventListener('change', function () {
+            if (periodoCorte) {
+                periodoCorte.value = periodoConsumo.value;
+            }
+
+            actualizarEstadisticas();
+        });
+    }
+
+    if (formularioCorte) {
+        if (abrirDialogoCorte) {
+            abrirDialogoCorte.addEventListener('click', function () {
+                if (
+                    dialogoCorte &&
+                    typeof dialogoCorte.showModal === 'function'
+                ) {
+                    dialogoCorte.showModal();
+                    confirmarCorte.focus();
+                    return;
+                }
+
+                if (confirm(
+                    '¿Registrar el corte de turno? El indicador comenzará desde $0.00. ' +
+                    'No se eliminarán ventas, pedidos ni cuentas.'
+                )) {
+                    confirmarCorte.checked = true;
+                    formularioCorte.submit();
+                }
+            });
+        }
+
+        if (confirmarCorte && botonConfirmarCorte) {
+            confirmarCorte.addEventListener('change', function () {
+                botonConfirmarCorte.disabled = !confirmarCorte.checked;
+            });
+        }
+
+        if (cancelarCorte && dialogoCorte) {
+            cancelarCorte.addEventListener('click', function () {
+                dialogoCorte.close();
+            });
+        }
+
+        if (dialogoCorte && abrirDialogoCorte) {
+            dialogoCorte.addEventListener('close', function () {
+                confirmarCorte.checked = false;
+                botonConfirmarCorte.disabled = true;
+                abrirDialogoCorte.focus();
+            });
+        }
+
+        formularioCorte.addEventListener('submit', function (evento) {
+            if (!confirmarCorte.checked) {
+                evento.preventDefault();
+                abrirDialogoCorte.focus();
+            }
+        });
+    }
 
 });

@@ -18,6 +18,7 @@ CREATE TABLE restaurantes (
     telefono VARCHAR(20),
     direccion VARCHAR(255),
     logo VARCHAR(255),
+    fecha_ultimo_corte DATETIME NULL DEFAULT NULL,
     fecha_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -339,6 +340,22 @@ CREATE TABLE aplicaciones_pago (
 -- =====================================================
 
 CREATE TABLE configuracion_limpieza_pedidos (
+    id_restaurante INT PRIMARY KEY,
+    limpieza_automatica BOOLEAN NOT NULL DEFAULT FALSE,
+    dias_retencion SMALLINT UNSIGNED NOT NULL DEFAULT 90,
+    actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+
+    FOREIGN KEY (id_restaurante)
+        REFERENCES restaurantes(id_restaurante)
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- 15. CONFIGURACIÓN DE LIMPIEZA DE SOLICITUDES
+-- Retención automática por restaurante.
+-- =====================================================
+
+CREATE TABLE configuracion_limpieza_solicitudes (
     id_restaurante INT PRIMARY KEY,
     limpieza_automatica BOOLEAN NOT NULL DEFAULT FALSE,
     dias_retencion SMALLINT UNSIGNED NOT NULL DEFAULT 90,

@@ -25,6 +25,114 @@ if (
 
 $csrfToken = $_SESSION['csrf_masivas'];
 
+/* LIMPIEZA AUTOMÁTICA */
+
+$mensaje = $_SESSION['mensaje_masivo'] ?? '';
+$tipoMensaje = $_SESSION['mensaje_masivo_tipo'] ?? 'mensaje-exito';
+unset($_SESSION['mensaje_masivo'], $_SESSION['mensaje_masivo_tipo']);
+
+$stmt = $pdo->prepare("
+    SELECT limpieza_automatica, dias_retencion
+    FROM configuracion_limpieza_solicitudes
+    WHERE id_restaurante = ?
+");
+
+$stmt->execute([$idRestaurante]);
+
+$configuracionLimpieza = $stmt->fetch(PDO::FETCH_ASSOC) ?: [
+    'limpieza_automatica' => 0,
+    'dias_retencion' => 90
+];
+
+$solicitudesEliminadasAutomaticamente = 0;
+
+if ((int) $configuracionLimpieza['limpieza_automatica'] === 1) {
+
+    try {
+
+        for ($lote = 0; $lote < 10; $lote++) {
+
+            $stmt = $pdo->prepare("
+                SELECT s.id_solicitud
+                FROM solicitudes s
+                INNER JOIN cuentas c
+                    ON s.id_cuenta = c.id_cuenta
+                INNER JOIN mesas m
+                    ON c.id_mesa = m.id_mesa
+                WHERE m.id_restaurante = ?
+                  AND s.estado IN ('atendida', 'cancelada')
+                  AND s.fecha_solicitud < DATE_SUB(NOW(), INTERVAL ? DAY)
+                ORDER BY s.fecha_solicitud ASC, s.id_solicitud ASC
+                LIMIT 500
+            ");
+
+            $stmt->execute([
+                $idRestaurante,
+                (int) $configuracionLimpieza['dias_retencion']
+            ]);
+
+            $idsAntiguos = array_map(
+                'intval',
+                $stmt->fetchAll(PDO::FETCH_COLUMN)
+            );
+
+            if (empty($idsAntiguos)) {
+                break;
+            }
+
+            $marcadores = implode(
+                ',',
+                array_fill(0, count($idsAntiguos), '?')
+            );
+
+            $stmt = $pdo->prepare("
+                DELETE s
+                FROM solicitudes s
+                INNER JOIN cuentas c
+                    ON s.id_cuenta = c.id_cuenta
+                INNER JOIN mesas m
+                    ON c.id_mesa = m.id_mesa
+                WHERE m.id_restaurante = ?
+                  AND s.estado IN ('atendida', 'cancelada')
+                  AND s.fecha_solicitud < DATE_SUB(NOW(), INTERVAL ? DAY)
+                  AND s.id_solicitud IN ($marcadores)
+            ");
+
+            $stmt->execute(array_merge(
+                [
+                    $idRestaurante,
+                    (int) $configuracionLimpieza['dias_retencion']
+                ],
+                $idsAntiguos
+            ));
+
+            $solicitudesEliminadasAutomaticamente += $stmt->rowCount();
+
+            if (count($idsAntiguos) < 500) {
+                break;
+            }
+        }
+
+        if ($solicitudesEliminadasAutomaticamente > 0) {
+            $mensaje = sprintf(
+                'Limpieza automática: se eliminaron %d solicitudes antiguas.',
+                $solicitudesEliminadasAutomaticamente
+            );
+            $tipoMensaje = 'mensaje-exito';
+        }
+
+    } catch (Throwable $e) {
+
+        error_log(
+            'SmartMenu QR - Limpieza automática de solicitudes: ' .
+            $e->getMessage()
+        );
+
+        $mensaje = 'No se pudo completar la limpieza automática de solicitudes.';
+        $tipoMensaje = 'mensaje-error';
+    }
+}
+
 /* FILTROS */
 
 $estados = ['pendiente', 'atendida', 'cancelada'];
@@ -98,11 +206,6 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($parametros);
 
 $solicitudes = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-/* MENSAJES */
-
-$mensaje = $_SESSION['mensaje_masivo'] ?? '';
-unset($_SESSION['mensaje_masivo']);
 
 /* ETIQUETAS */
 
@@ -341,6 +444,53 @@ $etiquetas = [
     margin-bottom: 20px;
 }
 
+.mensaje-resultado.mensaje-error {
+    background: #392326;
+    color: #f1aaaa;
+    border-color: #704047;
+}
+
+.configuracion-limpieza h2 {
+    margin-top: 0;
+}
+
+.configuracion-limpieza p {
+    color: var(--secundario);
+}
+
+.formulario-limpieza {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.opcion-limpieza {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.campo-retencion {
+    display: grid;
+    gap: 5px;
+}
+
+.campo-retencion label {
+    margin: 0;
+    font-size: 13px;
+}
+
+.campo-retencion input {
+    width: 130px;
+}
+
+.nota-eliminar {
+    color: var(--secundario);
+    font-size: 12px;
+}
+
 @media (max-width: 750px) {
     .resumen-solicitudes {
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -367,6 +517,15 @@ $etiquetas = [
 
     .barra-masiva {
         align-items: stretch;
+    }
+
+    .formulario-limpieza {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .campo-retencion input {
+        width: 100%;
     }
 }
 
@@ -416,6 +575,55 @@ $etiquetas = [
 
     </section>
 
+    <section class="card configuracion-limpieza">
+        <h2>Limpieza automática del historial</h2>
+        <p>
+            Se ejecuta al abrir este panel y solo elimina solicitudes atendidas
+            o canceladas que superen el plazo indicado.
+        </p>
+
+        <form
+            method="POST"
+            action="configurar_limpieza.php"
+            class="formulario-limpieza"
+        >
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= escapar($csrfToken); ?>"
+            >
+
+            <label class="opcion-limpieza">
+                <input
+                    type="checkbox"
+                    name="limpieza_automatica"
+                    value="1"
+                    <?= (int) $configuracionLimpieza['limpieza_automatica'] === 1 ? 'checked' : ''; ?>
+                >
+                Activar eliminación automática
+            </label>
+
+            <div class="campo-retencion">
+                <label for="dias_retencion">Conservar durante</label>
+                <input
+                    type="number"
+                    id="dias_retencion"
+                    name="dias_retencion"
+                    min="1"
+                    max="3650"
+                    value="<?= (int) $configuracionLimpieza['dias_retencion']; ?>"
+                    required
+                >
+            </div>
+
+            <span class="nota-eliminar">días</span>
+
+            <button type="submit" class="btn">
+                Guardar configuración
+            </button>
+        </form>
+    </section>
+
     <!-- PANEL -->
 
     <section class="card">
@@ -423,7 +631,7 @@ $etiquetas = [
         <h2>Solicitudes registradas</h2>
 
         <?php if ($mensaje): ?>
-            <div class="mensaje-resultado" role="status">
+            <div class="mensaje-resultado <?= escapar($tipoMensaje); ?>" role="status">
                 <?= escapar($mensaje); ?>
             </div>
         <?php endif; ?>
@@ -478,7 +686,7 @@ $etiquetas = [
                         type="checkbox"
                         id="seleccionarTodas"
                     >
-                    Seleccionar pendientes
+                    Seleccionar todas
                 </label>
 
                 <select
@@ -498,6 +706,16 @@ $etiquetas = [
                     Aplicar
                 </button>
 
+                <button
+                    class="btn btn-rojo"
+                    type="submit"
+                    id="eliminarSeleccionadas"
+                    formaction="eliminar_masivo.php"
+                    data-delete="true"
+                >
+                    Eliminar seleccionadas
+                </button>
+
                 <span
                     id="contadorSeleccion"
                     class="contador-seleccion"
@@ -507,6 +725,11 @@ $etiquetas = [
                 </span>
 
             </div>
+
+            <p class="nota-eliminar">
+                Puedes eliminar solicitudes de cualquier estado. Las acciones
+                Atender y Cancelar solo se aplican a solicitudes pendientes.
+            </p>
 
             <!-- LISTADO -->
 
@@ -542,17 +765,14 @@ $etiquetas = [
 
                             <div class="solicitud-seleccion">
 
-                                <?php if ($pendiente): ?>
-
-                                    <input
-                                        type="checkbox"
-                                        name="ids[]"
-                                        value="<?= $idSolicitud; ?>"
-                                        class="seleccionar-registro"
-                                        aria-label="Seleccionar solicitud <?= $idSolicitud; ?>"
-                                    >
-
-                                <?php endif; ?>
+                                <input
+                                    type="checkbox"
+                                    name="ids[]"
+                                    value="<?= $idSolicitud; ?>"
+                                    class="seleccionar-registro"
+                                    data-estado="<?= escapar($solicitud['estado']); ?>"
+                                    aria-label="Seleccionar solicitud <?= $idSolicitud; ?>"
+                                >
 
                             </div>
 
@@ -676,7 +896,36 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (seleccionadas === 0) {
             evento.preventDefault();
-            alert('Selecciona al menos una solicitud pendiente.');
+            alert('Selecciona al menos una solicitud.');
+            return;
+        }
+
+        const botonEnviar = evento.submitter;
+
+        if (
+            botonEnviar &&
+            botonEnviar.dataset.delete === 'true'
+        ) {
+            if (!confirm(
+                '¿Eliminar permanentemente las ' + seleccionadas +
+                ' solicitudes seleccionadas? Esta acción no se puede deshacer.'
+            )) {
+                evento.preventDefault();
+            }
+
+            return;
+        }
+
+        const noPendientesSeleccionadas = casillas.some(
+            c => c.checked && c.dataset.estado !== 'pendiente'
+        );
+
+        if (noPendientesSeleccionadas) {
+            evento.preventDefault();
+            alert(
+                'Atender y Cancelar solo se aplican a solicitudes pendientes. ' +
+                'Selecciona únicamente solicitudes pendientes o usa Eliminar seleccionadas.'
+            );
             return;
         }
 

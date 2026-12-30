@@ -2,11 +2,25 @@
 
 require_once __DIR__ . '/../config/auth.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/consumo_helper.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate');
 
 $idRestaurante = (int) $_SESSION['usuario']['id_restaurante'];
+$periodoRecibido = $_GET['periodo'] ?? 'hoy';
+$periodoConsumo = validarPeriodoConsumo($periodoRecibido);
+
+if ($periodoConsumo !== $periodoRecibido) {
+    http_response_code(400);
+
+    echo json_encode([
+        'ok' => false,
+        'mensaje' => 'Período no válido.'
+    ], JSON_UNESCAPED_UNICODE);
+
+    exit;
+}
 
 function consultarValor(PDO $pdo, string $sql, int $idRestaurante) {
 
@@ -88,14 +102,10 @@ try {
         $idRestaurante
     );
 
-    $consumo = consultarValor(
+    $consumo = consultarConsumoPeriodo(
         $pdo,
-        "SELECT COALESCE(SUM(c.total), 0)
-         FROM cuentas c
-         INNER JOIN mesas m
-             ON c.id_mesa = m.id_mesa
-         WHERE m.id_restaurante = ?",
-        $idRestaurante
+        $idRestaurante,
+        $periodoConsumo
     );
 
     echo json_encode([
@@ -108,7 +118,8 @@ try {
             'solicitudes' => (int) $solicitudes,
             'notificaciones' => (int) $notificaciones,
             'cuentas' => (int) $cuentas,
-            'consumo' => (float) $consumo
+            'consumo' => $consumo,
+            'periodo' => $periodoConsumo
         ]
     ], JSON_UNESCAPED_UNICODE);
 

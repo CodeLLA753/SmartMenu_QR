@@ -177,33 +177,51 @@ if (
 
 /*
 |--------------------------------------------------------------------------
-| COMPROBAR SI HAY PEDIDOS EN SEGUIMIENTO
+| COMPROBAR SI HAY PEDIDOS Y CONSUMO EN SEGUIMIENTO
 |--------------------------------------------------------------------------
 */
 
 $tieneCuentaSeguimiento = false;
+$totalConsumido = 0.0;
+$productosCuenta = [];
 
-$idCuentaSeguimiento = (int) (
-    $_SESSION['cuentas_cliente'][$mesa['id_mesa']] ?? 0
-);
+$stmt = $pdo->prepare("
+    SELECT
+        c.id_cuenta,
+        c.total
+    FROM cuentas c
+    WHERE c.id_mesa = ?
+      AND c.estado IN ('abierta', 'pendiente_pago')
+    ORDER BY c.id_cuenta DESC
+    LIMIT 1
+");
 
-if ($idCuentaSeguimiento > 0) {
+$stmt->execute([$mesa['id_mesa']]);
+$cuentaActiva = $stmt->fetch(PDO::FETCH_ASSOC);
+
+if ($cuentaActiva) {
+    $_SESSION['cuentas_cliente'][$mesa['id_mesa']] = (int) $cuentaActiva['id_cuenta'];
+    $tieneCuentaSeguimiento = true;
+    $totalConsumido = (float) $cuentaActiva['total'];
 
     $stmt = $pdo->prepare("
-        SELECT COUNT(*)
+        SELECT
+            dp.nombre_producto,
+            dp.precio_unitario,
+            SUM(dp.cantidad) AS cantidad,
+            SUM(dp.cantidad * dp.precio_unitario) AS subtotal
         FROM pedidos p
-        INNER JOIN cuentas c
-            ON p.id_cuenta = c.id_cuenta
-        WHERE c.id_cuenta = ?
-        AND c.id_mesa = ?
+        INNER JOIN detalle_pedido dp
+            ON p.id_pedido = dp.id_pedido
+        WHERE p.id_cuenta = ?
+          AND p.estado <> 'cancelado'
+          AND dp.estado = 'activo'
+        GROUP BY dp.nombre_producto, dp.precio_unitario
+        ORDER BY dp.nombre_producto ASC
     ");
 
-    $stmt->execute([
-        $idCuentaSeguimiento,
-        $mesa['id_mesa']
-    ]);
-
-    $tieneCuentaSeguimiento = (int) $stmt->fetchColumn() > 0;
+    $stmt->execute([(int) $cuentaActiva['id_cuenta']]);
+    $productosCuenta = $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
 ?>
@@ -250,6 +268,77 @@ Menú | <?= escapar($mesa['restaurante']); ?>
 
 .seguimiento-disponible:hover {
     background: #403321;
+}
+
+.resumen-productos-cuenta {
+    margin-top: 12px;
+    padding: 16px;
+    background: var(--tarjeta);
+    border: 1px solid var(--borde);
+    border-radius: 14px;
+}
+
+.resumen-productos-encabezado {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.resumen-productos-encabezado h2 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.resumen-productos-encabezado span,
+.resumen-productos-vacio {
+    color: var(--secundario);
+    font-size: 12px;
+}
+
+.resumen-productos-lista {
+    display: grid;
+    gap: 7px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.resumen-producto {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--borde);
+    font-size: 13px;
+}
+
+.resumen-producto-nombre {
+    overflow-wrap: anywhere;
+}
+
+.resumen-producto-cantidad {
+    color: var(--secundario);
+    white-space: nowrap;
+}
+
+.resumen-producto-subtotal {
+    color: var(--dorado);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+@media (max-width: 400px) {
+    .resumen-producto {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 10px;
+    }
+
+    .resumen-producto-nombre {
+        grid-column: 1 / -1;
+    }
 }
 
 </style>
@@ -320,11 +409,47 @@ Menú | <?= escapar($mesa['restaurante']); ?>
         href="seguimiento.php?token=<?= urlencode($token); ?>"
     >
 
-        📋 Consultar mis pedidos
+        📋 Consultar mis pedidos<?= $totalConsumido > 0 ? ' ($' . number_format($totalConsumido, 2) . ')' : ''; ?>
 
     </a>
 
 </div>
+
+<?php if ($tieneCuentaSeguimiento): ?>
+
+<section
+    class="resumen-productos-cuenta"
+    aria-labelledby="resumen-productos-titulo"
+>
+    <div class="resumen-productos-encabezado">
+        <h2 id="resumen-productos-titulo">Productos pedidos</h2>
+        <span>En esta cuenta</span>
+    </div>
+
+    <?php if (empty($productosCuenta)): ?>
+        <p class="resumen-productos-vacio">
+            Aún no hay productos activos en tus pedidos.
+        </p>
+    <?php else: ?>
+        <ul class="resumen-productos-lista">
+            <?php foreach ($productosCuenta as $productoCuenta): ?>
+                <li class="resumen-producto">
+                    <span class="resumen-producto-nombre">
+                        <?= escapar($productoCuenta['nombre_producto']); ?>
+                    </span>
+                    <span class="resumen-producto-cantidad">
+                        ×<?= (int) $productoCuenta['cantidad']; ?>
+                    </span>
+                    <span class="resumen-producto-subtotal">
+                        $<?= number_format((float) $productoCuenta['subtotal'], 2); ?>
+                    </span>
+                </li>
+            <?php endforeach; ?>
+        </ul>
+    <?php endif; ?>
+</section>
+
+<?php endif; ?>
 
 <!-- SOLICITUDES -->
 
